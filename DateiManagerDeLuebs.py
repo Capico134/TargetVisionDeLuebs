@@ -237,8 +237,9 @@ class DateiManager:
     def load_or_create_config(self):
         """Lädt die Konfiguration, erstellt sie neu oder führt Patches aus."""
         if not os.path.exists(self.CONFIG_FILE):
+            # ---> HIER das kleine 'r' einfügen! <---
             with open(self.CONFIG_FILE, 'w', encoding='utf-8') as f:
-                f.write("""[Zielscheibe]
+                f.write(r"""[Zielscheibe]
 # Die aktive Zielscheibe (muss exakt dem Namen in der zielscheiben.json entsprechen)
 aktive_scheibe = Luftgewehr_10m             
 # Schaltet die 10.9 Zehntel-Ringwertung und die Nullpunkt-Zentrierung ein (yes) oder aus (no)

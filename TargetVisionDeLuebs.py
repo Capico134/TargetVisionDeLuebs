@@ -19,6 +19,13 @@ from CameraDeLuebs import AsyncCamera # <--- NEU!
 from TargetVisionCapture import TargetVisionCapture  # <--- NEU: Unser Capture/Stream-Modul
 
 class TargetTracker:
+    @property
+    def is_recording(self): return getattr(self, 'capture', None) and self.capture.is_recording
+    @property
+    def record_raw_mode(self): return getattr(self, 'capture', None) and self.capture.record_raw_mode
+    @property
+    def is_recording_paused(self): return getattr(self, 'capture', None) and self.capture.is_recording_paused
+
     def __init__(self, config, datei_manager, state_manager):
         self.config = config
         self.dm = datei_manager
@@ -36,14 +43,14 @@ class TargetTracker:
         self.cap_left = None
         self.cap_right = None
         
-        self.is_recording = False
-        self.record_raw_mode = False
-        self.is_recording_paused = False  # <--- NEU
-        self.pause_start_time = 0.0       # <--- NEU
-        self.video_writer = None
-        self.video_writer_r = None       # <--- NEU: Writer für Kamera Rechts
-        self.last_recorded_file = None
-        self.last_recorded_file_r = None # <--- NEU: Pfad-Merker für Kamera Rechts
+        #self.is_recording = False
+        #self.record_raw_mode = False
+        #self.is_recording_paused = False  # <--- NEU
+        #self.pause_start_time = 0.0       # <--- NEU
+        #self.video_writer = None
+        #self.video_writer_r = None       # <--- NEU: Writer für Kamera Rechts
+        #self.last_recorded_file = None
+        #self.last_recorded_file_r = None # <--- NEU: Pfad-Merker für Kamera Rechts
         self.last_rendered_frame = None
         
         # 1. Den Hintergrundarbeiter losschicken
@@ -143,11 +150,10 @@ class TargetTracker:
         time.sleep(0.05)
 
     def cleanup(self):
-        if getattr(self, 'video_writer', None):
-            self.video_writer.release()
-        if getattr(self, 'video_writer_r', None): # <--- NEU
-            self.video_writer_r.release()
+        if hasattr(self, 'capture'):
+            self.capture.cleanup()
         self.dm.flush_image_queue()
+        # ... Kameras stoppen bleibt gleich
         if self.nutze_kamera_links and getattr(self, 'cap_left', None): 
             self.cap_left.stop()
         if self.nutze_kamera_rechts and getattr(self, 'cap_right', None): 
@@ -305,24 +311,51 @@ class TargetTracker:
                 return  
             self.renderer.zoom_animation[state.side] = None
 
+        war_vorher_da = state.target_present
+
+        # =====================================================================
+        # ---> DER NEUE, STILLE & BEWEGUNGS-SICHERE STARTUP-CHECK <---
+        # =====================================================================
         if not state.is_initialized:
             bg_visible, bg_percent = state.is_background_visible(frame)
-            self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
             
             if bg_visible:
-                self.log(state.side, "Status: Keine Scheibe vorhanden (Warte auf Einfahren).")
+                # Wir sind im Warte-Modus (geparkt). 
+                if not getattr(state, '_is_waiting', False):
+                    self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
+                    self.log(state.side, "Status: Keine Scheibe vorhanden (Warte auf Einfahren).")
+                    state._is_waiting = True 
                 state.target_present = False
+                return 
             else:
-                self.log(state.side, "Status: Scheibe direkt im Bild erkannt! Speichere Initial-Referenz.", True)
+                # ---> ELA FIX: Warten, bis die Scheibe wirklich STEHT! <---
+                if self.ausloeser_durch_erschuetterung:
+                    has_motion = state.check_motion(frame)
+                    if has_motion:
+                        state.still_counter = 0
+                        if not getattr(state, '_startup_moving', False):
+                            self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
+                            state._startup_moving = True
+                        return
+                    else:
+                        state.still_counter += 1
+                        if state.still_counter < state.stillness_frames:
+                            return # Noch nicht stabil genug! (Wir warten auf echte Ruhe)
+                
+                # Die Scheibe ist komplett da UND steht still!
+                self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
+                self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
                 state.target_present = True
+                state._is_waiting = False 
+                state._startup_moving = False
                 
                 feedback = self.detector.set_reference_image(frame, state.side)
                 if state.side == 'left': self.calib_feedback_left = feedback
                 else: self.calib_feedback_right = feedback
                 
                 self.log(state.side, "-" * 60)
-            state.is_initialized = True
-            return
+                state.is_initialized = True
+                return
 
         if self.ausloeser_durch_erschuetterung:
             has_motion = state.check_motion(frame)
@@ -359,6 +392,18 @@ class TargetTracker:
                         zoom_frame = frame
                     self.renderer.trigger_zoom(state.side, zoom_frame)
                     self.flush_camera_buffers(2)
+
+        # ---> ELA FIX: Hat die Engine die Scheibe gerade in diesem Moment neu erkannt? <---
+        if state.target_present and not war_vorher_da:
+            ref_img = self.detector.ref_left if state.side == 'left' else self.detector.ref_right
+            if ref_img is not None:
+                feedback = self.detector.ninja_kalibrierungs_check(ref_img, state.side)
+                if feedback:
+                    feedback['time'] = time.time()  # Startet die 15-Sekunden-Anzeige
+                    if state.side == 'left': 
+                        self.calib_feedback_left = feedback
+                    else: 
+                        self.calib_feedback_right = feedback
 
 #    def read_frames(self):
 #        frame_l, frame_r = None, None
@@ -522,31 +567,24 @@ class TargetTracker:
                 self.dm.save_debug_image(f"cumulative_startmask_{s}", state.cumulative_mask)
                 state.is_fortsetzung = True
     
-    def execute_manual_reset(self, side, frame):
-        self.sm.reset_match(side)
-        
+    def execute_manual_reset(self, side, frame_l, frame_r):
+        """Leitet den Reset inkl. aktueller Bilder an den StateManager weiter."""
         if hasattr(self.dm, 'clear_debug_images'):
             self.dm.clear_debug_images(side)
-        
-        state = self.sm.state_left if side == 'left' else self.sm.state_right
-        state.is_fortsetzung = False 
-        
-        if frame is not None:
-            feedback = self.detector.set_reference_image(frame, side) 
-            if side == 'left': self.calib_feedback_left = feedback
-            else: self.calib_feedback_right = feedback
-            state.target_present = True
             
-        self.log(side, "MANUELLER RESET: Referenz gelockt (Pausenerkennung bleibt AKTIV).", True)
-        self.log(side, "-" * 60) 
+        # Den cleveren Reset (inkl. Auto-Park-Erkennung) im StateManager aufrufen
+        self.sm.reset_match(side, frame_l, frame_r)
+        
+        self.log(side, "MANUELLER RESET ausgelöst.", True)
+        self.log(side, "-" * 60)
 
-    def process_resets(self, frame_l, frame_r):
-        if self.trigger_reset_left:
-            self.execute_manual_reset('left', frame_l)
-            self.trigger_reset_left = False
-        if self.trigger_reset_right:
-            self.execute_manual_reset('right', frame_r)
-            self.trigger_reset_right = False
+    #def process_resets(self, frame_l, frame_r):
+    #    if self.trigger_reset_left:
+    #        self.execute_manual_reset('left', frame_l)
+    #        self.trigger_reset_left = False
+    #    if self.trigger_reset_right:
+    #        self.execute_manual_reset('right', frame_r)
+    #        self.trigger_reset_right = False
 
     def show_pause_screen(self, message):
         pause_frame = np.full((720, 1280, 3), (35, 35, 35), dtype=np.uint8)
@@ -733,13 +771,14 @@ class TargetTracker:
             if getattr(self.renderer, 'btn_record_coords', None):
                 rx1, ry1, rx2, ry2 = self.renderer.btn_record_coords
                 if rx1 <= x <= rx2 and ry1 <= y <= ry2:
-                    self.toggle_recording(raw_mode=False) # <--- Explizit False bei Linksklick
+                    is_stopped = not self.capture.toggle_recording(self.dm.REC_FOLDER, raw_mode=False)
+                    if is_stopped: self._show_recording_saved_popup(self.capture.get_last_recorded_files())
                     return
             
             if getattr(self.renderer, 'btn_pause_coords', None):
                 px1, py1, px2, py2 = self.renderer.btn_pause_coords
                 if px1 <= x <= px2 and py1 <= y <= py2:
-                    self.toggle_recording_pause()
+                    self.capture.toggle_pause()
                     return
             
             if getattr(self.renderer, 'btn_zip_coords', None):
@@ -1100,136 +1139,25 @@ class TargetTracker:
             if getattr(self.renderer, 'btn_record_coords', None):
                 rx1, ry1, rx2, ry2 = self.renderer.btn_record_coords
                 if rx1 <= x <= rx2 and ry1 <= y <= ry2:
-                    self.toggle_recording(raw_mode=True)  # <--- Rechtsklick startet/stoppt Roh-Aufnahme!
-                    return            
-                    
+                    is_stopped = not self.capture.toggle_recording(self.dm.REC_FOLDER, raw_mode=True)
+                    if is_stopped: self._show_recording_saved_popup(self.capture.get_last_recorded_files())
+                    return       
 
-    def _build_raw_recording_frame(self):
-        """Baut die ungecroppten Rohbilder beider Kameras sicher nebeneinander zusammen."""
-        frames = []
-        if self.nutze_kamera_links:
-            if self.last_raw_frame_l is not None:
-                frames.append(self.last_raw_frame_l)
-            else:
-                w = self.config.getint('Kameras', 'cam_width_links', fallback=1280)
-                h = self.config.getint('Kameras', 'cam_height_links', fallback=720)
-                frames.append(np.zeros((h, w, 3), dtype=np.uint8))
-                
-        if self.nutze_kamera_rechts:
-            if self.last_raw_frame_r is not None:
-                frames.append(self.last_raw_frame_r)
-            else:
-                w = self.config.getint('Kameras', 'cam_width_rechts', fallback=1280)
-                h = self.config.getint('Kameras', 'cam_height_rechts', fallback=720)
-                frames.append(np.zeros((h, w, 3), dtype=np.uint8))
-                
-        if not frames:
-            return None
-        if len(frames) == 1:
-            return frames[0].copy()
-            
-        # Falls beide Kameras unterschiedliche Höhen liefern, sanft mit Schwarz auffüllen
-        max_h = max(f.shape[0] for f in frames)
-        padded = []
-        for f in frames:
-            fh, fw = f.shape[:2]
-            if fh < max_h:
-                pad = np.zeros((max_h, fw, 3), dtype=np.uint8)
-                pad[:fh, :fw] = f
-                padded.append(pad)
-            else:
-                padded.append(f)
-        return np.hstack(padded)
-
-    def toggle_recording(self, raw_mode=False):
-        if not self.is_recording:
-            self.record_raw_mode = raw_mode
-            
-            # Sicherstellen, dass der Zielordner existiert
-            rec_folder = getattr(self.dm, 'REC_FOLDER', os.path.join('savegames', 'rec'))
-            os.makedirs(rec_folder, exist_ok=True)
-            
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            fps = self.fps_limit if self.fps_limit > 0 else 30
-            
-            if self.record_raw_mode:
-                # ---> RAW MODUS: Wir schreiben 2 separate Kameras! <---
-                if self.nutze_kamera_links and self.last_raw_frame_l is not None:
-                    h, w = self.last_raw_frame_l.shape[:2]
-                    filename_l = os.path.join(rec_folder, f"Raw_Left_{timestamp}.mp4")
-                    self.last_recorded_file = os.path.abspath(filename_l)
-                    self.video_writer = cv2.VideoWriter(self.last_recorded_file, fourcc, fps, (w, h))
-                    
-                if self.nutze_kamera_rechts and self.last_raw_frame_r is not None:
-                    h, w = self.last_raw_frame_r.shape[:2]
-                    filename_r = os.path.join(rec_folder, f"Raw_Right_{timestamp}.mp4")
-                    self.last_recorded_file_r = os.path.abspath(filename_r)
-                    self.video_writer_r = cv2.VideoWriter(self.last_recorded_file_r, fourcc, fps, (w, h))
-                    
-                self.log("SYSTEM", f"🔴 Rohdaten-Aufnahme (Separate Streams) gestartet.", True)
-                
-            else:
-                # ---> GUI MODUS: Wir schreiben das fertige Fenster <---
-                if self.last_rendered_frame is None:
-                    self.log("SYSTEM", "⚠️ Aufnahme nicht möglich: Noch keine Bilddaten vorhanden!", True)
-                    return
-                    
-                h, w = self.last_rendered_frame.shape[:2]
-                self.record_dim = (w, h)
-                filename = os.path.join(rec_folder, f"Regie_Record_{timestamp}.mp4")
-                self.last_recorded_file = os.path.abspath(filename)
-                self.last_recorded_file_r = None
-                
-                self.video_writer = cv2.VideoWriter(self.last_recorded_file, fourcc, fps, (w, h))
-                self.log("SYSTEM", f"🔴 GUI-Aufnahme gestartet: {os.path.basename(filename)}", True)
-                
-            self.is_recording = True
-            self.recording_start_time = time.perf_counter()
-            self.frames_written = 0
-            self.recorded_fps = fps
-            
-        else:
-            self.is_recording = False
-            self.record_raw_mode = False
-            self.is_recording_paused = False # <--- NEU: Sicherstellen, dass der Reset greift!
-            
-            # Beide Writer sicher freigeben
-            if getattr(self, 'video_writer', None):
-                self.video_writer.release()
-                self.video_writer = None
-            if getattr(self, 'video_writer_r', None):
-                self.video_writer_r.release()
-                self.video_writer_r = None
-                
-            self.log("SYSTEM", "⏹️ Aufnahme beendet und gespeichert.", True)
-            
-            # Popup aufrufen
-            if getattr(self, 'last_recorded_file', None) and os.path.exists(self.last_recorded_file):
-                self._show_recording_saved_popup(self.last_recorded_file, getattr(self, 'last_recorded_file_r', None))
-
-    def toggle_recording_pause(self):
-        if self.is_recording:
-            self.is_recording_paused = not self.is_recording_paused
-            if self.is_recording_paused:
-                self.pause_start_time = time.perf_counter()
-                self.log("SYSTEM", "⏸️ Aufnahme pausiert.", True)
-            else:
-                # Wir subtrahieren die pausierte Zeit vom elapsed_time-Zähler,
-                # indem wir den Startpunkt der Aufnahme künstlich vorschieben!
-                pause_duration = time.perf_counter() - self.pause_start_time
-                self.recording_start_time += pause_duration
-                self.log("SYSTEM", "▶️ Aufnahme fortgesetzt.", True)
-
-    def _show_recording_saved_popup(self, filepath, filepath_r=None):
+    def _show_recording_saved_popup(self, files_list):
         """Zeigt ein Popup mit Direkt-Button zum Öffnen des Speicherorts im Explorer."""
-        abs_path = os.path.abspath(filepath)
-        folder_path = os.path.dirname(abs_path)
+        if not files_list:
+            return
+            
+        # Wir nehmen den Ordner der ersten Datei für den Explorer
+        first_file = os.path.abspath(files_list[0])
+        folder_path = os.path.dirname(first_file)
         
-        if filepath_r and os.path.exists(filepath_r):
-            file_text = f"Dateien:\n{os.path.basename(abs_path)}\n{os.path.basename(filepath_r)}"
+        # Text für das Popup dynamisch aus der Liste bauen
+        if len(files_list) > 1:
+            dateien_namen = "\n".join([os.path.basename(f) for f in files_list])
+            file_text = f"Dateien:\n{dateien_namen}"
         else:
-            file_text = f"Datei: {os.path.basename(abs_path)}"
+            file_text = f"Datei: {os.path.basename(first_file)}"
 
         # Erstelle ein frisches Root-Fenster, um "application has been destroyed" zu verhindern
         root_dialog = tk.Tk()
@@ -1250,16 +1178,15 @@ class TargetTracker:
         
         def open_folder():
             try:
-                # Falls wir im Vollbild waren, das Vollbild JETZT verlassen, damit man den Explorer sieht
                 if getattr(self, 'vollbild', False):
                     cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
                     cv2.resizeWindow(self.window_name, 1280, 720)
                     cv2.waitKey(50)
                     
                 if self.is_windows:
-                    subprocess.Popen(['explorer', '/select,', abs_path])
+                    subprocess.Popen(['explorer', '/select,', first_file])
                 elif platform.system() == 'Darwin':
-                    subprocess.Popen(['open', '-R', abs_path])
+                    subprocess.Popen(['open', '-R', first_file])
                 else:
                     subprocess.Popen(['xdg-open', folder_path])
             except Exception as e:
@@ -1452,19 +1379,27 @@ class TargetTracker:
         
         cv2.setMouseCallback(self.window_name, self.on_mouse_click)
         self.log("SYSTEM", "=== PROGRAMM GESTARTET ===", True)
-
+    
         while True:
             frame_start_time = time.perf_counter() 
             
             # Jetzt bekommen wir die Info, ob die Kamera was geliefert hat
             (frame_l, new_l), (frame_r, new_r) = self.read_frames() 
             
-            self.process_resets(frame_l, frame_r)
+            # 1. Reset ausführen
+            if self.trigger_reset_left:
+                self.execute_manual_reset('left', self.last_raw_frame_l, self.last_raw_frame_r)
+                self.trigger_reset_left = False
+            if self.trigger_reset_right:
+                self.execute_manual_reset('right', self.last_raw_frame_l, self.last_raw_frame_r)
+                self.trigger_reset_right = False
+            
             self.process_edits()
             
-            # ---> Die Engine arbeitet immer mit dem rohen, unverschobenen Bild! <---
+            # 2. Auswertung GANZ NORMAL AUFRUFEN (Die KI dahinter blockt selbst ab!)
             if self.nutze_kamera_links and new_l: 
                 self.process_camera(frame_l, self.sm.state_left)
+                
             if self.nutze_kamera_rechts and new_r: 
                 self.process_camera(frame_r, self.sm.state_right)
                 
@@ -1477,7 +1412,6 @@ class TargetTracker:
             self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
             
             if time.time() - blink_timer > 0.3:
-                # ... (Rest bleibt gleich) ...
                 blink_state = not blink_state
                 blink_timer = time.time()
             
@@ -1487,44 +1421,21 @@ class TargetTracker:
                 else:
                     cv2.resizeWindow(self.window_name, 1280, 720)
                 first_frame = False
-
+    
             # Die GUI rendert IMMER butterweich weiter!
             self.last_rendered_frame = self.renderer.update_gui(frame_l, frame_r, blink_state)
             
-            # ---> NEU: Das fertige GUI-Bild für den Web-Stream (und später die MP4) übergeben <---
-            self.capture.update_gui_frame(self.last_rendered_frame)
-            
-            # ---> NEU: Jeden Frame sofort in die MP4 schreiben (GUI oder getrennte RAWs) <---
-            if self.is_recording and not self.is_recording_paused:
-                elapsed_time = time.perf_counter() - self.recording_start_time
-                expected_frames = int(elapsed_time * self.recorded_fps)
-                
-                if self.record_raw_mode:
-                    # RAW: 2 Kameras getrennt schreiben
-                    while self.frames_written < expected_frames:
-                        if getattr(self, 'video_writer', None) and self.last_raw_frame_l is not None:
-                            self.video_writer.write(self.last_raw_frame_l)
-                        if getattr(self, 'video_writer_r', None) and self.last_raw_frame_r is not None:
-                            self.video_writer_r.write(self.last_raw_frame_r)
-                        self.frames_written += 1
-                else:
-                    # GUI: Ein gemeinsames Fenster schreiben
-                    if getattr(self, 'video_writer', None) and self.last_rendered_frame is not None:
-                        frame_to_record = self.last_rendered_frame
-                        current_h, current_w = frame_to_record.shape[:2]
-                        
-                        if (current_w, current_h) != getattr(self, 'record_dim', (0,0)):
-                            frame_to_record = cv2.resize(frame_to_record, self.record_dim)
-                            
-                        while self.frames_written < expected_frames:
-                            self.video_writer.write(frame_to_record)
-                            self.frames_written += 1
+            # ---> ELA: Stream und Video-Recorder mit einem einzigen Aufruf füttern <---
+            self.capture.update_frames(
+                gui_frame=self.last_rendered_frame, 
+                raw_left=self.last_raw_frame_l, 
+                raw_right=self.last_raw_frame_r
+            )
             
             if self.check_keys(frame_start_time):
                 break
-
+    
         self.cleanup()
-
 
 
 

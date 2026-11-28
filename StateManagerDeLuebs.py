@@ -281,8 +281,9 @@ class StateManager:
     def get_shots_for_side(self, side):
         return [s for s in self.shots if s['side'] == side]
 
-    def reset_match(self, side):
-        """Setzt das Match für eine Seite (oder 'all' für beide) zurück."""
+    def reset_match(self, side, frame_l=None, frame_r=None):
+        """ELA: Setzt das Match zurück und prüft (bei manuellem Reset) die Zielscheiben."""
+        # 1. Alte Schüsse und Masken löschen
         if side == 'all':
             self.shots = []
             if self.state_left: self.state_left.cumulative_mask = None
@@ -292,14 +293,43 @@ class StateManager:
             state = self.state_left if side == 'left' else self.state_right
             if state: state.cumulative_mask = None
             
-        # Wenn die Schussliste leer ist, starten wir ein komplett neues Match
+        # 2. Match-ID hochzählen, wenn alles leer ist
         if not self.shots:
             self.current_match_id = self.get_next_match_id()
             self.match_start_mono = time.monotonic()
-            # self.dm.write_log(f"SYSTEM: 🔄 Komplett neues Match gestartet...") <-- LÖSCHEN und ersetzen durch:
             self.dm.write_log("\n" + "="*80)
             self.dm.write_log(f"SYSTEM: 🔄 Komplett neues Match gestartet (ID: {self.get_formatted_match_id()})")
             self.dm.write_log("="*80 + "\n")
+
+        # =====================================================================
+        # ---> NEU: Das intelligente Auto-Park-System (NUR BEI HARD-RESET) <---
+        # =====================================================================
+        # Wir prüfen den Hardware-Status NUR, wenn auch Bilder übergeben wurden 
+        # (Klick auf den Reset-Button). Beim normalen Speichern bleibt die 
+        # Kamera scharfgeschaltet, damit "Fortsetzung" perfekt funktioniert!
+        if frame_l is not None or frame_r is not None:
+            sides_to_check = ['left', 'right'] if side == 'all' else [side]
+            
+            for s in sides_to_check:
+                state = self.state_left if s == 'left' else self.state_right
+                frame = frame_l if s == 'left' else frame_r
+                
+                if state and frame is not None:
+                    state.is_fortsetzung = False
+                    
+                    # Echter Hardware-Check: Sehen wir die Wand oder die Scheibe?
+                    bg_visible, bg_percent = state.is_background_visible(frame)
+                    
+                    if bg_visible:
+                        # Scheibe ist geparkt (weg) -> Kamera geht in den Lauer-Modus
+                        state.is_initialized = False
+                        state.target_present = False
+                        self.dm.write_log(f"SYSTEM: ⏸️ {s.upper()} ist geparkt (Wand sichtbar: {bg_percent:.1f}%). Warte auf Zielscheibe...")
+                    else:
+                        # Scheibe ist direkt da -> Wir tun so, als ob sie gerade eingefahren wäre
+                        state.is_initialized = False
+                        state.target_present = False
+                        self.dm.write_log(f"SYSTEM: ▶️ {s.upper()} ist bereit. System wird im nächsten Frame automatisch kalibriert.")
 
     def save_current_match(self, player_name_l="Schütze 1", player_name_r="Schütze 2"):
         """Erstellt die Match-JSON, packt sie ins ZIP und setzt das Match zurück."""

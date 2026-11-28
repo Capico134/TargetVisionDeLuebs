@@ -135,6 +135,188 @@ class TargetVisionRenderer:
         hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.1, 0, 255) 
         return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
 
+#    def _draw_series_text(self, view, side, side_shots, start_x, frame_w, total_h):
+#        if not self.ringwertung_aktiv or not side_shots:
+#            return
+#            
+#        font = cv2.FONT_HERSHEY_SIMPLEX
+#        font_scale = 0.6
+#        thickness = 2
+#        line_height = 25
+#        margin_x = 15
+#        
+#        # Positionierung: Unten rechts über der Steuerungsleiste
+#        # Wir berechnen dynamisch, wie hoch die Leiste darunter ist (wie beim FPS-Counter)
+#        msg_for_bar = self.msg_left if side == 'left' else self.msg_right
+#        (tw, _), _ = cv2.getTextSize(msg_for_bar, font, 0.5, 1)
+#        bar_h = 65 if (tw > (frame_w - 340) and len(msg_for_bar) > 15) else 40
+#        
+#        start_y = total_h - bar_h - 15 
+#        current_x = start_x + frame_w - margin_x
+#        
+#        if self.serien_gruppierung > 0:
+#            # ---> Serien-Modus (z.B. in 3er Gruppen) <---
+#            serien = []
+#            aktuelle_serie = []
+#            for shot in side_shots:
+#                aktuelle_serie.append(shot.get('score', 0.0))
+#                if len(aktuelle_serie) == self.serien_gruppierung:
+#                    serien.append(sum(aktuelle_serie))
+#                    aktuelle_serie = []
+#            if aktuelle_serie:
+#                serien.append(sum(aktuelle_serie))
+#                
+#            # Wir zeichnen die Serien von unten nach oben (neuste zuerst)
+#            for idx, serie_sum in enumerate(reversed(serien)):
+#                text = f"Serie {len(serien)-idx}: {serie_sum:.{self.nachkommastellen}f}"
+#                (t_w, t_h), _ = cv2.getTextSize(text, font, font_scale, thickness)
+#                
+#                # Wenn wir oben ins Logo (oder den Rand) krachen -> Spalte wechseln
+#                if start_y - (idx * line_height) < 80: 
+#                    start_y = total_h - bar_h - 15 + (idx * line_height)
+#                    current_x -= (t_w + 30)
+#                    
+#                draw_y = start_y - (idx * line_height)
+#                draw_x = current_x - t_w
+#                
+#                # Kontur für perfekte Lesbarkeit
+#                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, (0,0,0), thickness+2, cv2.LINE_AA)
+#                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, (0,255,0), thickness, cv2.LINE_AA)
+#        else:
+#            # ---> Einzel-Schuss-Modus <---
+#            for idx, shot in enumerate(reversed(side_shots)):
+#                score = shot.get('score', 0.0)
+#                text = f"S{len(side_shots)-idx}: {score:.{self.nachkommastellen}f}"
+#                (t_w, t_h), _ = cv2.getTextSize(text, font, font_scale, thickness)
+#                
+#                if start_y - (idx * line_height) < 80: 
+#                    start_y = total_h - bar_h - 15 + (idx * line_height)
+#                    current_x -= (t_w + 20)
+#                    
+#                draw_y = start_y - (idx * line_height)
+#                draw_x = current_x - t_w
+#                
+#                color = (0,255,0) if idx == 0 else (220,220,220)
+#                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, (0,0,0), thickness+2, cv2.LINE_AA)
+#                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, color, thickness, cv2.LINE_AA)
+
+    def _draw_hud(self, combined_view, side, side_shots, orig_w, scaled_w_left, win_h):
+        """Zeichnet die detaillierte Trefferliste (rechts) und die Serien-Balken (unten)"""
+        if not self.ringwertung_aktiv or not side_shots:
+            return
+    
+        # 1. Bestimme den Zeichenbereich für diese Kamera
+        if side == 'left':
+            start_x = getattr(self, 'pad_x', 0)
+            available_w = int(self.w_left_displayed * self.scale_x)
+            right_edge = start_x + available_w
+        else:
+            start_x = getattr(self, 'pad_x', 0) + int(self.w_left_displayed * self.scale_x)
+            available_w = int((orig_w - self.w_left_displayed) * self.scale_x)
+            right_edge = start_x + available_w
+    
+        # ==========================================
+        # TEIL 1: TREFFER-LISTE (HUD am Rand)
+        # ==========================================
+        start_y_hud = 80  
+        line_h = 25   
+        max_items = max(5, (win_h - start_y_hud - 80) // line_h)
+        box_w = 95 + (self.nachkommastellen * 15)  
+    
+        total_shots = len(side_shots)
+        display_shots = side_shots[-max_items:] if total_shots > max_items else side_shots
+        display_shots_rev = list(reversed(display_shots)) 
+        
+        box_x = max(start_x + 10, right_edge - box_w - 10)
+        box_h = (len(display_shots_rev) + 2) * line_h
+        
+        # Transparente Box zeichnen
+        x1, y1 = max(0, box_x - 10), max(0, start_y_hud - 25)
+        x2, y2 = min(combined_view.shape[1], box_x + box_w), min(combined_view.shape[0], start_y_hud + box_h)
+        if x2 > x1 and y2 > y1:
+            roi = combined_view[y1:y2, x1:x2]
+            dark_box = np.full(roi.shape, (20, 20, 20), dtype=np.uint8)
+            cv2.addWeighted(roi, 0.6, dark_box, 0.4, 0, roi)
+        
+        titel = "Treffer (L)" if side == 'left' else "Treffer (R)"
+        cv2.putText(combined_view, titel, (box_x - 5, start_y_hud - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.line(combined_view, (box_x - 5, start_y_hud - 2), (box_x + box_w - 5, start_y_hud - 2), (100, 100, 100), 1)
+        
+        for i, shot in enumerate(display_shots_rev):
+            shot_num = total_shots - i  
+            score_val = shot.get('score', 0.0)
+            text_color = (0, 255, 255) if score_val < 10.0 else (0, 255, 0)
+            text = f" {shot_num}:"
+            
+            score_str = f"{score_val:.{self.nachkommastellen}f}"
+            y_pos = start_y_hud + 20 + (i * line_h)
+            
+            if i == 0:
+                f_scale_num = 0.55
+                f_scale_score = 0.65
+                thick = 2
+                color_num = (255, 255, 255)
+            else:
+                f_scale_num = 0.5
+                f_scale_score = 0.55
+                thick = 1
+                color_num = (200, 200, 200)
+    
+            cv2.putText(combined_view, text, (box_x - 5, y_pos), cv2.FONT_HERSHEY_SIMPLEX, f_scale_num, color_num, thick, cv2.LINE_AA)
+            cv2.putText(combined_view, score_str, (box_x + 50, y_pos), cv2.FONT_HERSHEY_SIMPLEX, f_scale_score, text_color, thick, cv2.LINE_AA)
+            
+            if i == 0 and len(display_shots_rev) > 1:
+                cv2.line(combined_view, (box_x - 5, y_pos + 8), (box_x + box_w - 5, y_pos + 8), (70, 70, 70), 1)
+    
+        y_sum = start_y_hud + 8 + len(display_shots_rev) * line_h
+        cv2.line(combined_view, (box_x - 5, y_sum), (box_x + box_w - 5, y_sum), (100, 100, 100), 1)
+        
+        gesamt = sum(s.get('score', 0.0) for s in side_shots)
+        gesamt_val = f"{gesamt:.{self.nachkommastellen}f}"
+        y_total = y_sum + 20
+        
+        cv2.putText(combined_view, "Ges.:", (box_x - 5, y_total), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(combined_view, gesamt_val, (box_x + 45, y_total), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (50, 200, 255), 2, cv2.LINE_AA)
+    
+        # ==========================================
+        # TEIL 2: SERIEN-BALKEN (Footer)
+        # ==========================================
+        if self.serien_gruppierung > 0:
+            footer_y = combined_view.shape[0] - 65
+            
+            serien = [side_shots[i:i + self.serien_gruppierung] for i in range(0, len(side_shots), self.serien_gruppierung)]
+            anzeige_serien = serien[-6:]
+            
+            block_w = 95 + (self.nachkommastellen * 15)
+            total_blocks_w = len(anzeige_serien) * block_w
+            cursor_x = start_x + (available_w - total_blocks_w) // 2
+            
+            # Transparenter Hintergrund für den Footer
+            padding = 15
+            box_x1 = max(0, cursor_x - padding)
+            box_x2 = min(combined_view.shape[1], cursor_x + total_blocks_w - 20 + padding)
+            box_y1 = max(0, footer_y - 25)
+            box_y2 = min(combined_view.shape[0], footer_y + 10)
+            
+            if box_x2 > box_x1 and box_y2 > box_y1:
+                roi = combined_view[box_y1:box_y2, box_x1:box_x2]
+                dark_box = np.full(roi.shape, (20, 20, 20), dtype=np.uint8)
+                cv2.addWeighted(roi, 0.6, dark_box, 0.4, 0, roi)
+                
+            for i, serie in enumerate(anzeige_serien):
+                serien_index = len(serien) - len(anzeige_serien) + i + 1
+                summe = sum(s.get('score', 0.0) for s in serie)
+                
+                is_active = (i == len(anzeige_serien) - 1) and (len(serie) < self.serien_gruppierung or len(side_shots) % self.serien_gruppierung == 0)
+                
+                color_label = (255, 255, 255) if is_active else (180, 180, 180)
+                color_val = (50, 220, 255) if is_active else (220, 220, 220)
+                
+                cv2.putText(combined_view, f"S{serien_index}:", (cursor_x, footer_y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color_label, 1, cv2.LINE_AA)
+                cv2.putText(combined_view, f"{summe:.{self.nachkommastellen}f}", (cursor_x + 35, footer_y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color_val, 2, cv2.LINE_AA)
+                
+                cursor_x += block_w
+
     def draw_camera_overlay(self, view, side, start_x, frame_w, total_h):
         msg = self.msg_left if side == 'left' else self.msg_right
         
@@ -350,15 +532,13 @@ class TargetVisionRenderer:
             rect = cv2.getWindowImageRect(self.tracker.window_name)
             if rect[2] > 0 and rect[3] > 0:
                 win_w, win_h = rect[2], rect[3]
-                
                 # =========================================================================
                 # ---> ELA FIX: Schutzzonen für UI (Oben & Unten) <---
-                # =========================================================================
-                ui_margin_top = 0     # Platz für die oberen Buttons
-                ui_margin_bottom = 40  # Platz für die Kamera-Steuerung und den Serien-Footer
+                # =========================================================================    
+                ui_margin_top = 0# Platz für die oberen Buttons
+                ui_margin_bottom = 40# Platz für die Kamera-Steuerung und den Serien-Footer
                 
                 safe_h = max(10, win_h - ui_margin_top - ui_margin_bottom)
-                
                 # Skalierung wird nur noch für den sicheren, verbleibenden Platz berechnet
                 scale = min(win_w / orig_w, safe_h / orig_h)
                 
@@ -366,14 +546,10 @@ class TargetVisionRenderer:
                 new_h = int(orig_h * scale)
                 
                 resized_view = cv2.resize(combined_view, (new_w, new_h))
-                
                 # X wird normal zentriert
                 x_offset = (win_w - new_w) // 2
-                
-                # Y wird innerhalb der "Safe Zone" zentriert und um den oberen Margin nach unten geschoben
                 y_offset = ui_margin_top + (safe_h - new_h) // 2
                 
-                # --- Rasend schnelles C++ Padding ---
                 pad_bottom = win_h - new_h - y_offset
                 pad_right = win_w - new_w - x_offset
                 
@@ -409,10 +585,7 @@ class TargetVisionRenderer:
             rx = self.pad_x + scaled_w_left if self.tracker.nutze_kamera_links else self.pad_x
             rw = int((orig_w - self.w_left_displayed) * self.scale_x)
             camera_rois['right'] = combined_view[self.pad_y : self.pad_y + new_h, rx : rx + rw]
-
-        # =========================================================================
-        # ---> AB HIER WIRD AUFGERÄUMT GEZEICHNET! <---
-        # =========================================================================
+    
         current_time = time.time()
         
         for side in ['left', 'right']:
@@ -426,20 +599,17 @@ class TargetVisionRenderer:
                 kaliber_mm = float(targets[aktive_scheibe].get('kaliber_mm', 4.5))
             else:
                 kaliber_mm = self.tracker.config.getfloat('Erkennung', 'caliber_durchmesser', fallback=4.5)
-
-            # ---> NEU: Dynamisches Korsett (r_limit_mm) <---
+    
             seite_str = "links" if side == 'left' else "rechts"
             config_limit = self.tracker.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
             r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=config_limit)
-                
-            # ---> Daten blitzschnell aus dem RAM holen (NUR 1x PRO SEITE!) <---
+            # ---> Daten blitzschnell aus dem RAM holen (NUR 1x PRO SEITE!) <---    
             c_set = self.cam_settings[side]
             px_x, px_y = c_set['px_x'], c_set['px_y']
             korrektur, korr_r4 = c_set['korrektur'], c_set['korr_r4']
             lens_cx, lens_cy = c_set['lens_cx'], c_set['lens_cy']
             
             z, ox, oy = zoom_params[side]
-            
             # ---> Dezent ein kleines gelbes Kreuz für die Linsen-Mitte einzeichnen (beim "Ringe" Modus) <---
             if self.show_all_rings:
                 lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
@@ -447,7 +617,6 @@ class TargetVisionRenderer:
                 cross_sz = 12
                 cv2.line(roi, (lens_draw_cx - cross_sz, lens_draw_cy), (lens_draw_cx + cross_sz, lens_draw_cy), (0, 255, 255), 1, cv2.LINE_AA)
                 cv2.line(roi, (lens_draw_cx, lens_draw_cy - cross_sz), (lens_draw_cx, lens_draw_cy + cross_sz), (0, 255, 255), 1, cv2.LINE_AA)
-            
             # 1. SHOTS (TREFFER) ZEICHNEN
             side_shots = self.tracker.sm.get_shots_for_side(side)
             for idx, shot in enumerate(side_shots):
@@ -469,23 +638,18 @@ class TargetVisionRenderer:
                     is_hit=True, zoom_params=zoom_params[side],
                     scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
                 )
-
             # 2. CALIBRATION FEEDBACK (15s Ansicht)
             feedback = self.tracker.calib_feedback_left if side == 'left' else self.tracker.calib_feedback_right
             
             if feedback and (current_time - feedback['time'] < 15.0):
-                # ---> Das große gelbe Linsen-Kreuz für das Live-Tuning am Monitor! <---
                 lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
                 lens_draw_cy = int(round((lens_cy * z + oy) * self.scale_y))
                 marker_color = (0, 255, 255)
                 cv2.drawMarker(roi, (lens_draw_cx, lens_draw_cy), marker_color, markerType=cv2.MARKER_CROSS, markerSize=25, thickness=1, line_type=cv2.LINE_AA)
-                #cv2.putText(roi, "Linsen-Mitte", (lens_draw_cx + 15, lens_draw_cy - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.6, marker_color, 2, cv2.LINE_AA)
-
-                # Der optische Mittelpunkt (Weißer Punkt/Erdnuss)
+    
                 draw_cx = int(round((feedback['cx'] * z + ox) * self.scale_x))
                 draw_cy = int(round((feedback['cy'] * z + oy) * self.scale_y))
                 
-                # Der DEBUG-Kreis (Rot)
                 if feedback.get('show_red', False) or feedback.get('show_red') == True:
                     draw_red_cx = int(round((feedback['red_cx'] * z + ox) * self.scale_x))
                     draw_red_cy = int(round((feedback['red_cy'] * z + oy) * self.scale_y))
@@ -527,11 +691,10 @@ class TargetVisionRenderer:
                     if fb_ideal_rx > 0 and fb_ideal_ry > 0:
                         for angle in range(0, 360, 6):
                             cv2.ellipse(roi, (draw_cx, draw_cy), (fb_ideal_rx, fb_ideal_ry), 0, angle, angle + 2, (0, 255, 0), 1, cv2.LINE_AA)
-
+    
                 cross_size = 6
                 cv2.line(roi, (draw_cx - cross_size, draw_cy), (draw_cx + cross_size, draw_cy), (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.line(roi, (draw_cx, draw_cy - cross_size), (draw_cx, draw_cy + cross_size), (0, 255, 0), 1, cv2.LINE_AA)
-        
             # 3. DAUERHAFTE ZIELSCHEIBEN-RINGE
             if self.show_all_rings and feedback:
                 if aktive_scheibe in targets:
@@ -558,20 +721,16 @@ class TargetVisionRenderer:
                             thickness=1, dashed=True, is_hit=False, 
                             zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
                         )
-
-        # =========================================================================
                             
-        # ---> CAMERA OVERLAY ZEICHNEN <---
         cv_h, cv_w = combined_view.shape[:2]
         if self.tracker.nutze_kamera_links:
             self.draw_camera_overlay(combined_view, 'left', self.pad_x, scaled_w_left, cv_h)
+            self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h)
+            
         if self.tracker.nutze_kamera_rechts:
             self.draw_camera_overlay(combined_view, 'right', self.pad_x + scaled_w_left, int((orig_w - self.w_left_displayed) * self.scale_x), cv_h)
-
-        # =========================================================================
-        # =========================================================================
-        # ---> Logo-Overlay (Wieder fest mit dem Kamerabild verankert!) <---
-        # =========================================================================
+            self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h)
+    
         margin_x = 20
         margin_y = 20
         start_x = getattr(self, 'pad_x', 0) + margin_x
@@ -580,7 +739,6 @@ class TargetVisionRenderer:
         if getattr(self, 'logo_rgb_pre', None) is not None:
             c_h, c_w = combined_view.shape[:2]
             lh, lw = self.logo_h, self.logo_w
-            
             end_x = start_x + lw
             end_y = start_y + lh
             
@@ -588,20 +746,14 @@ class TargetVisionRenderer:
                 roi = combined_view[start_y:end_y, start_x:end_x].astype(np.float32)
                 blended = (roi * self.logo_inv_alpha) + self.logo_rgb_pre
                 combined_view[start_y:end_y, start_x:end_x] = blended.astype(np.uint8)
-
-        # =========================================================================
-        # --- BUTTON-LEISTE OBEN RECHTS (Mit dynamischem Zeilenumbruch) ---
-        # =========================================================================
+    
         gap = 10     
         btn_h = 30
         
-        # Die Buttons starten immer am rechten Fensterrand
         safe_width_for_buttons = win_w - 10
         x_cursor = safe_width_for_buttons
-        y_cursor = 10 # Fester Abstand von oben
+        y_cursor = 10 
         
-        # Ab wo sollen die Buttons umbrechen? 
-        # -> Genau da, wo das Logo rechts aufhört, plus 20 Pixel Puffer!
         lw = self.logo_w if getattr(self, 'logo_rgb_pre', None) is not None else 0
         wrap_limit_x = start_x + lw + 20 
         
@@ -612,8 +764,6 @@ class TargetVisionRenderer:
             (text_w, text_h), _ = cv2.getTextSize(text, font, font_scale, thickness)
             btn_w = text_w + 20
             
-            # ---> DER UMBRUCH-CHECK <---
-            # Wenn der linke Rand des Buttons ins Logo krachen würde: Neue Zeile!
             if current_x - btn_w < wrap_limit_x:
                 current_x = safe_width_for_buttons
                 current_y += btn_h + gap
@@ -629,11 +779,8 @@ class TargetVisionRenderer:
             text_x = x1 + (btn_w - text_w) // 2
             text_y = y1 + (btn_h + text_h) // 2
             cv2.putText(view, text, (text_x, text_y), font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
-            
-            # Gibt das neue X und Y für den nächsten Button in der Kette zurück
             return (x1, y1, x2, y2), x1 - gap, current_y
-
-        # Die Button-Kette (Wichtig: Alle empfangen und überschreiben x_cursor UND y_cursor!)
+    
         self.btn_exit_coords, x_cursor, y_cursor = draw_button(combined_view, "Beenden", x_cursor, y_cursor, (60, 60, 60))
         
         is_rec = getattr(self.tracker, 'is_recording', False)
@@ -644,8 +791,8 @@ class TargetVisionRenderer:
             pause_text = "Weiter" if is_paused else "Pause"
             pause_color = (40, 180, 40) if is_paused else (220, 100, 20)
             self.btn_pause_coords, x_cursor, y_cursor = draw_button(combined_view, pause_text, x_cursor, y_cursor, pause_color)
-
-            rec_text = "REC RAW" if is_raw else "REC GUI"
+    
+            rec_text = "STOP: RAW" if is_raw else "STOP: GUI"
             rec_color = (180, 0, 180) if is_raw else (0, 0, 220)
             self.btn_record_coords, x_cursor, y_cursor = draw_button(combined_view, rec_text, x_cursor, y_cursor, rec_color)
         else:
@@ -661,7 +808,6 @@ class TargetVisionRenderer:
         rings_text = "Scheibe: An" if self.show_all_rings else "Scheibe: Aus"
         rings_color = (40, 160, 40) if self.show_all_rings else (80, 80, 80)
         self.btn_rings_coords, x_cursor, y_cursor = draw_button(combined_view, rings_text, x_cursor, y_cursor, rings_color)
-        
         # =========================================================================
         # ---> FPS-Counter <---
         # =========================================================================
@@ -673,11 +819,18 @@ class TargetVisionRenderer:
             current_fps = 1.0 / delta_t
             self.fps = (self.fps * 0.9) + (current_fps * 0.1) 
             
-        # FPS Anzeige exakt unter dem Logo platzieren
-        fps_y = start_y + self.logo_h + 25 if getattr(self, 'logo_rgb_pre', None) is not None else start_y + 20
-        cv2.putText(combined_view, f"FPS: {int(self.fps)}", (start_x, fps_y), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2, cv2.LINE_AA)
-
+        msg_for_fps = self.msg_left if self.tracker.nutze_kamera_links else self.msg_right
+        width_for_fps = scaled_w_left if self.tracker.nutze_kamera_links else int((orig_w - self.w_left_displayed) * self.scale_x)
+        
+        (tw, _), _ = cv2.getTextSize(msg_for_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        bar_h = 65 if (tw > (width_for_fps - 340) and len(msg_for_fps) > 15) else 40
+        
+        fps_x = getattr(self, 'pad_x', 0) + 10
+        fps_y = cv_h - bar_h - 8 
+        
+        cv2.putText(combined_view, f"FPS: {int(self.fps)}", (fps_x, fps_y), 
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (130, 180, 255), 1, cv2.LINE_AA)
+    
         cv2.imshow(self.tracker.window_name, combined_view)
         
         return combined_view

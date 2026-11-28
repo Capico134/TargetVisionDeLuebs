@@ -761,13 +761,15 @@ class TargetDetector:
         return best_cand, tied_candidates
         
     def ninja_kalibrierungs_check(self, ref_bgr, side):
-        """Findet den Nullpunkt mit dem unbestechlichen 'Weißen-Punkt-Sniper'."""
+        """Findet den Nullpunkt mit dem unbestechlichen 'Weißen-Punkt-Sniper' oder holt ihn aus dem RAM."""
         aktive_scheibe_id = self.config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
         targets = self.dm.load_targets()
         
         if aktive_scheibe_id not in targets: return None
             
         spiegel_mm = targets[aktive_scheibe_id].get('spiegel_durchmesser_mm', 30.5)
+        
+        # 1. Bildverarbeitung (Brauchen wir so oder so für das Ausmessen des Spiegels / die rote Box)
         gray_frame = cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2GRAY)
         
         _, thresh = cv2.threshold(gray_frame, 100, 255, cv2.THRESH_BINARY_INV)
@@ -779,26 +781,36 @@ class TargetDetector:
             
         x, y, w, h = cv2.boundingRect(groesste_kontur)
 
-        mask = np.zeros_like(gray_frame)
-        cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
+        # 2. ELA Bypass: Haben wir den Nullpunkt schon im StateManager gespeichert?
+        nullpunkt = self.sm.nullpunkts.get(side)
         
-        shrink_size = int(w * 0.15)
-        kernel = np.ones((shrink_size, shrink_size), np.uint8)
-        mask_shrunk = cv2.erode(mask, kernel, iterations=1)
-        
-        masked_gray = cv2.bitwise_and(gray_frame, gray_frame, mask=mask_shrunk)
-        blurred_gray = cv2.GaussianBlur(masked_gray, (5, 5), 0)
-        _, max_val, _, max_loc = cv2.minMaxLoc(blurred_gray)
-        
-        if max_val > 100:
-            cx, cy = max_loc
-            self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+        if nullpunkt:
+            # Bypass greift: Wir übernehmen einfach die perfekten Werte aus dem RAM!
+            cx, cy = nullpunkt
             punkt_gefunden = True
         else:
-            cx, cy = int(x + (w / 2)), int(y + (h / 2))
-            self.log("SYSTEM", f"⚠️ Kein weißer Punkt! Fallback auf Erdnuss-Mitte.", True)
-            punkt_gefunden = False
+            # Fallback (Erster Programmstart): Wir lassen den Sniper das Zentrum echt im Bild suchen
+            mask = np.zeros_like(gray_frame)
+            cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
+            
+            shrink_size = int(w * 0.15)
+            kernel = np.ones((shrink_size, shrink_size), np.uint8)
+            mask_shrunk = cv2.erode(mask, kernel, iterations=1)
+            
+            masked_gray = cv2.bitwise_and(gray_frame, gray_frame, mask=mask_shrunk)
+            blurred_gray = cv2.GaussianBlur(masked_gray, (5, 5), 0)
+            _, max_val, _, max_loc = cv2.minMaxLoc(blurred_gray)
+            
+            if max_val > 100:
+                cx, cy = max_loc
+                self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+                punkt_gefunden = True
+            else:
+                cx, cy = int(x + (w / 2)), int(y + (h / 2))
+                self.log("SYSTEM", f"⚠️ Kein weißer Punkt! Fallback auf Erdnuss-Mitte.", True)
+                punkt_gefunden = False
 
+        # 3. Das Feedback-Objekt für den Renderer (GUI) zusammenbauen
         seite_str = "links" if side == 'left' else "rechts"
         config_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
         config_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
@@ -816,7 +828,6 @@ class TargetDetector:
             'time': time.time()
         }
         
-        # ---> NEU: Wir geben das ganze Paket sauber zurück! <---
         return feedback_data
 
     def set_reference_image(self, frame, side):
