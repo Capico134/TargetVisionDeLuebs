@@ -331,14 +331,14 @@ class StateManager:
                         state.target_present = False
                         self.dm.write_log(f"SYSTEM: ▶️ {s.upper()} ist bereit. System wird im nächsten Frame automatisch kalibriert.")
 
-    def save_current_match(self, player_name_l="Schütze 1", player_name_r="Schütze 2"):
+    def save_current_match(self, player_name_l="Schütze 1", player_name_r="Schütze 2", sn_l="", sn_r="", kommentar=""):
         """Erstellt die Match-JSON, packt sie ins ZIP und setzt das Match zurück."""
         if not self.shots:
             self.dm.write_log("SYSTEM: Speichern abgebrochen - Keine Treffer vorhanden.")
             return False
 
         # 1. Daten für das Match generieren
-        match_data = self.get_match_data(player_name_l, player_name_r)
+        match_data = self.get_match_data(player_name_l, player_name_r, sn_l, sn_r, kommentar)
 
         os.makedirs(os.path.join("savegames", "logs"), exist_ok=True)
         zip_filepath = os.path.join("savegames", "logs", f"MATCH{self.get_formatted_match_id()}.zip")
@@ -368,7 +368,7 @@ class StateManager:
         self.reset_match('all')
         return True
         
-    def get_match_data(self, player_name_l="Schütze 1", player_name_r="Schütze 2"):
+    def get_match_data(self, player_name_l="Schütze 1", player_name_r="Schütze 2", sn_l="", sn_r="", kommentar=""):
         """Zentrale ELA-Funktion: Generiert das komplette JSON-Datenpaket für ein Match."""
         cam_l = self.config.getboolean('Kameras', 'nutze_kamera_links')
         cam_r = self.config.getboolean('Kameras', 'nutze_kamera_rechts')
@@ -390,10 +390,11 @@ class StateManager:
 
         if cam_l and cam_r and player_name_l != player_name_r:
             spieler_str = f"{player_name_l} / {player_name_r}"
-            # ---> DER FIX: Formatierter String <---
+            sn_anzeige = f"{sn_l} / {sn_r}" if sn_l or sn_r else ""
             ringe_str = f"{gesamt_l:.{decimals}f} / {gesamt_r:.{decimals}f}"
         else:
             spieler_str = player_name_l if cam_l else player_name_r
+            sn_anzeige = sn_l if cam_l else sn_r
             if cam_l and cam_r:
                 ringe_str = f"{gesamt_l:.{decimals}f} / {gesamt_r:.{decimals}f}"
             elif cam_l:
@@ -415,9 +416,6 @@ class StateManager:
         start_zeit_timestamp = time.time() - dauer_sekunden
         start_zeit_str = datetime.fromtimestamp(start_zeit_timestamp).strftime("%d.%m.%y %H:%M:%S")
 
-        # ==========================================================
-        # ---> Freien Festplattenspeicher ermitteln <---
-        # ==========================================================
         try:
             usage = shutil.disk_usage(os.getcwd())
             free_space_gb = round(usage.free / (1024 ** 3), 2)
@@ -425,7 +423,13 @@ class StateManager:
             free_space_gb = -1.0 
 
         metadata = {
-            "spieler": spieler_str,  
+            "spieler": spieler_str,
+            "spieler_links": player_name_l,
+            "spieler_rechts": player_name_r,
+            "startnummer_anzeige": sn_anzeige,
+            "startnummer_links": sn_l,
+            "startnummer_rechts": sn_r,
+            "kommentar": kommentar,  
             "programm_name": "TargetVision",
             "kameras": cam_str,
             "treffer_links": int(len(shots_l)),

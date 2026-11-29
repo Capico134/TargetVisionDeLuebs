@@ -479,6 +479,10 @@ class HighscoreViewer:
         
         self.columns = ("ID", "Datum", "Spieler", "Kameras", "Schüsse", "Ringe")
         
+        self.tooltip_window = None
+        self.current_hover_item = None
+        self.hover_job = None
+        
         self.customize_style()
         self.build_gui()
         self.load_and_display_data()
@@ -567,8 +571,59 @@ class HighscoreViewer:
 
         self.tree.bind("<Button-3>", self.show_context_menu)
         self.tree.bind("<Delete>", lambda event: self.delete_selected_entries())
-        # ---> NEU: Doppelklick öffnet die Bildansicht direkt! <---
         self.tree.bind("<Double-1>", self.on_double_click)
+        # ---> NEU: Tooltip Bindings <---
+        self.tree.bind("<Motion>", self.on_tree_hover)
+        self.tree.bind("<Leave>", self.hide_tooltip)
+        self.tree.bind("<Button-1>", self.hide_tooltip)
+    
+    def on_tree_hover(self, event):
+        item = self.tree.identify_row(event.y)
+        # Ignorieren, wenn wir immer noch über derselben Zeile schweben
+        if self.current_hover_item == item:
+            return
+
+        self.current_hover_item = item
+        self.hide_tooltip()
+
+        if item:
+            # 400 Millisekunden warten, um Flackern beim schnellen Drüberwischen zu verhindern
+            self.hover_job = self.root.after(400, lambda: self.show_tooltip(item))
+
+    def show_tooltip(self, item):
+        values = self.tree.item(item, "values")
+        if not values: return
+        match_id = int(values[0])
+
+        # Kommentar direkt aus der im RAM geladenen JSON suchen
+        hs_entry = next((d for d in self.data if d.get('match_id') == match_id), {})
+        kommentar = hs_entry.get("kommentar", "").strip()
+
+        if kommentar:
+            self.tooltip_window = tk.Toplevel(self.root)
+            self.tooltip_window.wm_overrideredirect(True) # Entfernt den Windows-Fensterrahmen
+            self.tooltip_window.attributes('-topmost', True)
+            
+            # Positioniert das Tooltip leicht rechts unterhalb des Mauszeigers
+            x = self.root.winfo_pointerx() + 15
+            y = self.root.winfo_pointery() + 15
+            self.tooltip_window.wm_geometry(f"+{x}+{y}")
+            
+            label = tk.Label(self.tooltip_window, text=f"💬 {kommentar}", 
+                             background="#34495e", foreground="#f1c40f", 
+                             relief="solid", borderwidth=1, 
+                             font=("Arial", 12), padx=8, pady=4)
+            label.pack()
+
+    def hide_tooltip(self, event=None):
+        if self.hover_job:
+            self.root.after_cancel(self.hover_job)
+            self.hover_job = None
+        if self.tooltip_window:
+            self.tooltip_window.destroy()
+            self.tooltip_window = None
+        if event and event.type == tk.EventType.Leave:
+            self.current_hover_item = None
     
     def on_double_click(self, event):
         item = self.tree.identify_row(event.y)
@@ -620,21 +675,28 @@ class HighscoreViewer:
         for hs in data:
             match_id = hs.get('match_id', 0)
             datum = hs.get("timestamp", "-")
+            
+            # --- ELA: Dynamischer Zusammenbau des Anzeigenamens ---
             spieler = hs.get("spieler", "Unbekannt")
+            kommentar = hs.get("kommentar", "").strip()
+            if kommentar:
+                # Auf 15 Zeichen kürzen (mit "..." falls es länger war)
+                kurz = kommentar if len(kommentar) <= 15 else kommentar[:15] + "..."
+                spieler = f"{spieler} : {kurz}"
+            
             kameras = hs.get("kameras", "Unbekannt")
             
-            # ---> NEU: Schüsse formatiert anzeigen (mit Fallback für alte Savegames)
             schuesse_str = hs.get("gesamtpunkte_anzeige")
             if not schuesse_str:
                 schuesse_str = str(hs.get("gesamtpunkte", 0))
             
-            # Ringe holen
             ringe_str = hs.get("gesamt_ringe_anzeige")
             if not ringe_str:
                 ringe = hs.get("gesamt_ringe", 0.0) 
                 ringe_str = f"{ringe:.1f}" if ringe > 0.0 else "-"
             
             self.tree.insert("", "end", values=(match_id, datum, spieler, kameras, schuesse_str, ringe_str))
+            
     def apply_filters(self):
         self.update_treeview(self.data)
         filtered_items = []
@@ -694,20 +756,293 @@ class HighscoreViewer:
         subprocess.Popen(["python", "LaborDeLuebs.py", zip_path])
 
     def export_to_wmshot(self):
-        """Platzhalter für den WM-Shot Export (wird finalisiert, sobald das Import-Format feststeht)."""
+        """Generiert eine Standard-CSV-Datei für den WM-Shot Import inkl. Startnummern-Korrektur-Dialog."""
         selected = self.tree.selection()
         if not selected:
             return
 
-        match_ids = [int(self.tree.item(item, "values")[0]) for item in selected]
-        ids_str = ", ".join(f"MATCH{mid:06d}" for mid in match_ids)
+        # 1. Daten der markierten Matches sammeln und Startnummern laden
+        matches_to_export = []
+        for item in selected:
+            match_id = int(self.tree.item(item, "values")[0])
+            zip_path = os.path.join("savegames", "logs", f"MATCH{match_id:06d}.zip")
+            if not os.path.exists(zip_path):
+                continue
+                
+            # Neues Datenmodell direkt abfragen
+            hs_entry = next((d for d in self.data if d.get('match_id') == match_id), {})
+            
+            p1_clean = hs_entry.get("spieler_links") or hs_entry.get("spieler", "Spieler 1").split(" / ")[0].strip()
+            p2_clean = hs_entry.get("spieler_rechts") or hs_entry.get("spieler", "Spieler 2").split(" / ")[-1].strip()
+            
+            p1_sn = hs_entry.get("startnummer_links", "")
+            if not p1_sn: p1_sn = str(match_id)
+            
+            p2_sn = hs_entry.get("startnummer_rechts", "")
+            if not p2_sn: p2_sn = str(match_id + 1000)
+            
+            is_multi = (" / " in str(hs_entry.get("spieler", ""))) or bool(hs_entry.get("spieler_rechts")) and hs_entry.get("spieler_links") != hs_entry.get("spieler_rechts")
+            
+            matches_to_export.append({
+                'match_id': match_id,
+                'zip_path': zip_path,
+                'is_multi': is_multi,
+                'p1_clean': p1_clean, 'p1_sn': p1_sn,
+                'p2_clean': p2_clean, 'p2_sn': p2_sn
+            })
+            
+        if not matches_to_export:
+            return
 
-        messagebox.showinfo(
-            "WM-Shot Schnittstelle (Vorbereitung)",
-            f"Ausgewählte Matches für den Export:\n{ids_str}\n\n"
-            "Die Schnittstelle ist vorbereitet! Sobald das gewünschte WM-Shot-Importformat "
-            "(z. B. DISAG/CSV) feststeht, wird hier direkt die Übergabedatei erzeugt."
-        )
+        # 2. Dialog für die Startnummern-Korrektur anzeigen
+        dialog_ok = [False]
+        dlg = tk.Toplevel(self.root)
+        dlg.title("WM-Shot Export: Startnummern prüfen")
+        dlg.attributes('-topmost', True)
+        dlg.focus_force()
+        
+        # ---> DER FIX: Feste Button-Leiste GANZ UNTEN anpinnen! <---
+        btn_frame = tk.Frame(dlg, bg="#ecf0f1", pady=10)
+        btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
+        
+        def on_export():
+            for m, sv1, sv2 in entry_vars:
+                m['p1_sn'] = sv1.get().strip()
+                if sv2: m['p2_sn'] = sv2.get().strip()
+            dialog_ok[0] = True
+            dlg.destroy()
+            
+        def on_cancel():
+            dlg.destroy()
+            
+        tk.Button(btn_frame, text="Export Starten", command=on_export, bg="#4CAF50", fg="white", font=('Arial', 10, 'bold')).pack(side=tk.LEFT, padx=30)
+        tk.Button(btn_frame, text="Abbrechen", command=on_cancel, font=('Arial', 10)).pack(side=tk.RIGHT, padx=30)
+        
+        # Header oben
+        header_frame = tk.Frame(dlg)
+        header_frame.pack(side=tk.TOP, fill=tk.X, pady=(10, 5))
+        tk.Label(header_frame, text="Bitte prüfe/ergänze die Startnummern für den Export:", font=('Arial', 11, 'bold')).pack()
+        
+        # Canvas in der Mitte (füllt den flexiblen Rest)
+        canvas_frame = tk.Frame(dlg)
+        canvas_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=5)
+        
+        canvas = tk.Canvas(canvas_frame, borderwidth=0, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(canvas_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas)
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        
+        def on_canvas_configure(e):
+            canvas.itemconfig(canvas_window, width=e.width)
+        canvas.bind('<Configure>', on_canvas_configure)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        # ---> DER FIX: Scrollrad nur aktivieren, wenn der Inhalt zu groß für das Fenster ist! <---
+        def _on_mousewheel(event):
+            if scrollable_frame.winfo_reqheight() > canvas.winfo_height():
+                # Fix for Windows and Linux mouse wheel differences
+                delta = getattr(event, 'delta', 0)
+                if delta:
+                    canvas.yview_scroll(int(-1*(delta/120)), "units")
+                elif event.num == 4:
+                    canvas.yview_scroll(-1, "units")
+                elif event.num == 5:
+                    canvas.yview_scroll(1, "units")
+        
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        canvas.bind("<Button-4>", _on_mousewheel)
+        canvas.bind("<Button-5>", _on_mousewheel)
+        
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        entry_vars = []
+        for m in matches_to_export:
+            match_frame = tk.Frame(scrollable_frame, bd=1, relief=tk.SOLID, padx=5, pady=5)
+            match_frame.pack(fill=tk.X, pady=5, padx=5)
+            
+            tk.Label(match_frame, text=f"Match {m['match_id']:06d}", font=('Arial', 10, 'bold'), fg="#2c3e50").pack(anchor="w", pady=(0,2))
+            
+            row1 = tk.Frame(match_frame)
+            row1.pack(fill=tk.X, pady=2)
+            lbl1 = "Links:" if m['is_multi'] else "Spieler:"
+            tk.Label(row1, text=f"{lbl1} {m['p1_clean'][:20]}", width=20, anchor="w", font=('Arial', 10)).pack(side=tk.LEFT)
+            tk.Label(row1, text="Startnr:", font=('Arial', 9)).pack(side=tk.LEFT)
+            sv1 = tk.StringVar(value=m['p1_sn'])
+            tk.Entry(row1, textvariable=sv1, width=8, font=('Arial', 10, 'bold'), justify=tk.CENTER).pack(side=tk.LEFT, padx=5)
+            
+            sv2 = None
+            if m['is_multi']:
+                row2 = tk.Frame(match_frame)
+                row2.pack(fill=tk.X, pady=2)
+                tk.Label(row2, text=f"Rechts: {m['p2_clean'][:20]}", width=20, anchor="w", font=('Arial', 10)).pack(side=tk.LEFT)
+                tk.Label(row2, text="Startnr:", font=('Arial', 9)).pack(side=tk.LEFT)
+                sv2 = tk.StringVar(value=m['p2_sn'])
+                tk.Entry(row2, textvariable=sv2, width=8, font=('Arial', 10, 'bold'), justify=tk.CENTER).pack(side=tk.LEFT, padx=5)
+
+            entry_vars.append((m, sv1, sv2))
+            
+        # Mausevents auch an die inneren Widgets vererben, damit das Scrollen überall klappt
+        def bind_tree(widget):
+            widget.bind("<MouseWheel>", _on_mousewheel)
+            widget.bind("<Button-4>", _on_mousewheel)
+            widget.bind("<Button-5>", _on_mousewheel)
+            for child in widget.winfo_children():
+                bind_tree(child)
+        bind_tree(scrollable_frame)
+
+        # GUI kurz zeichnen lassen, um die reale Höhe zu berechnen
+        dlg.update_idletasks()
+        req_h = scrollable_frame.winfo_reqheight() + 150 # Canvas-Inhalt + Header + Buttonleiste
+        
+        if req_h > 600:
+            scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+            dlg.geometry(f"480x600")
+        else:
+            dlg.geometry(f"480x{req_h}")
+
+        self.root.wait_window(dlg)
+        
+        if not dialog_ok[0]:
+            return
+
+        # 3. Den tatsächlichen Export durchführen
+        export_dir = os.path.join("savegames", "wmshot_export")
+        os.makedirs(export_dir, exist_ok=True)
+
+        erfolgreich = 0
+        fehler = 0
+
+        for m in matches_to_export:
+            match_id = m['match_id']
+            zip_path = m['zip_path']
+            
+            try:
+                with zipfile.ZipFile(zip_path, 'r') as zipf:
+                    match_data = json.loads(zipf.read("match.json").decode('utf-8'))
+                    meta = match_data.get("metadata", {})
+                    timeline = match_data.get("timeline", [])
+                    
+                    config = AuditedConfigParser(log_callback=lambda msg: None)
+                    config.optionxform = str
+                    try:
+                        config_str = zipf.read("config.ini").decode('utf-8')
+                        config.read_string(config_str)
+                    except KeyError:
+                        pass
+                        
+                    # Config auslesen
+                    px_x_l = config.getfloat('Kameras', 'px_pro_mm_x_links', fallback=5.0)
+                    px_y_l = config.getfloat('Kameras', 'px_pro_mm_y_links', fallback=5.0)
+                    px_x_r = config.getfloat('Kameras', 'px_pro_mm_x_rechts', fallback=5.0)
+                    px_y_r = config.getfloat('Kameras', 'px_pro_mm_y_rechts', fallback=5.0)
+                    
+                    korrektur_l = config.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0)
+                    korr_r4_l = config.getfloat('Kameras', 'linsen_verzerrung_links_r4', fallback=0.0)
+                    korrektur_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts', fallback=0.0)
+                    korr_r4_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts_r4', fallback=0.0)
+                    
+                    cam_w_l = config.getint('Kameras', 'cam_width_links', fallback=1280)
+                    cam_h_l = config.getint('Kameras', 'cam_height_links', fallback=720)
+                    cut_l_l = config.getint('Crop_Links', 'cut_left', fallback=0)
+                    cut_t_l = config.getint('Crop_Links', 'cut_top', fallback=0)
+                    off_x_l = config.getint('Kameras', 'lens_offset_x_links', fallback=0)
+                    off_y_l = config.getint('Kameras', 'lens_offset_y_links', fallback=0)
+                    
+                    cam_w_r = config.getint('Kameras', 'cam_width_rechts', fallback=1280)
+                    cam_h_r = config.getint('Kameras', 'cam_height_rechts', fallback=720)
+                    cut_l_r = config.getint('Crop_Rechts', 'cut_left', fallback=0)
+                    cut_t_r = config.getint('Crop_Rechts', 'cut_top', fallback=0)
+                    off_x_r = config.getint('Kameras', 'lens_offset_x_rechts', fallback=0)
+                    off_y_r = config.getint('Kameras', 'lens_offset_y_rechts', fallback=0)
+                    
+                    from HelperDeLuebs import Helfer
+                    lens_cx_l, lens_cy_l = Helfer.get_optical_center(cam_w_l, cam_h_l, cut_l_l, cut_t_l, off_x_l, off_y_l)
+                    lens_cx_r, lens_cy_r = Helfer.get_optical_center(cam_w_r, cam_h_r, cut_l_r, cut_t_r, off_x_r, off_y_r)
+                    
+                    disziplin = "0180"
+                    aktive_scheibe = config.get('Zielscheibe', 'aktive_scheibe', fallback='Laufende_Scheibe_10m')
+                    targets = {}
+                    
+                    try:
+                        targets = json.loads(zipf.read("zielscheiben.json").decode('utf-8'))
+                        if aktive_scheibe in targets:
+                            disziplin = targets[aktive_scheibe].get('dsb_disziplin', "0180")
+                    except KeyError:
+                        try:
+                            with open("zielscheiben.json", "r", encoding="utf-8") as tf:
+                                targets = json.load(tf)
+                                if aktive_scheibe in targets:
+                                    disziplin = targets[aktive_scheibe].get('dsb_disziplin', "0180")
+                        except Exception:
+                            pass
+                            
+                    limit_l = config.getfloat('Kameras', 'linsen_verzerrung_limit_links', fallback=0.0)
+                    limit_r = config.getfloat('Kameras', 'linsen_verzerrung_limit_rechts', fallback=0.0)
+                    r_limit_l = Helfer.get_r_limit(targets, aktive_scheibe, limit_l)
+                    r_limit_r = Helfer.get_r_limit(targets, aktive_scheibe, limit_r)
+                    
+                    center_l = meta.get('center_l', [0, 0])
+                    center_r = meta.get('center_r', [0, 0])
+                    
+                    export_lines = []
+                    export_lines.append("Startnummer;Name;Disziplin;Schuss_Nr;Ringe;Teiler;X_mm;Y_mm;Kamera")
+                    
+                    timeline.sort(key=lambda s: s.get('t', 0.0))
+                    
+                    import math
+                    for i, hit in enumerate(timeline):
+                        side = hit.get('s', 'l')
+                        ringe = hit.get('score', 0.0)
+                        x, y = hit.get('x', 0), hit.get('y', 0)
+                        
+                        if side == 'l':
+                            cx, cy = center_l[0], center_l[1]
+                            kamera_str = "Links"
+                            # ---> NEU: Dynamischer Abruf der korrekten Spielerdaten für Links <---
+                            startnummer = m['p1_sn']
+                            spieler_name = m['p1_clean']
+                            
+                            true_shot_x, true_shot_y = Helfer.undistort_point_mm(
+                                x, y, lens_cx_l, lens_cy_l, px_x_l, px_y_l, korrektur_l, korr_r4_l, r_limit_l)
+                            true_null_x, true_null_y = Helfer.undistort_point_mm(
+                                cx, cy, lens_cx_l, lens_cy_l, px_x_l, px_y_l, korrektur_l, korr_r4_l, r_limit_l)
+                        else:
+                            cx, cy = center_r[0], center_r[1]
+                            kamera_str = "Rechts"
+                            # ---> NEU: Dynamischer Abruf der korrekten Spielerdaten für Rechts <---
+                            startnummer = m['p2_sn'] if m['is_multi'] else m['p1_sn']
+                            spieler_name = m['p2_clean'] if m['is_multi'] else m['p1_clean']
+                            
+                            true_shot_x, true_shot_y = Helfer.undistort_point_mm(
+                                x, y, lens_cx_r, lens_cy_r, px_x_r, px_y_r, korrektur_r, korr_r4_r, r_limit_r)
+                            true_null_x, true_null_y = Helfer.undistort_point_mm(
+                                cx, cy, lens_cx_r, lens_cy_r, px_x_r, px_y_r, korrektur_r, korr_r4_r, r_limit_r)
+                            
+                        x_mm = true_shot_x - true_null_x
+                        y_mm = true_shot_y - true_null_y
+                        
+                        dist_mm = math.hypot(x_mm, y_mm)
+                        teiler = round(dist_mm * 100.0, 1)
+                        
+                        def fmt(f): return f"{f:.2f}".replace('.', ',')
+                        
+                        line = f"{startnummer};{spieler_name};{disziplin};{i+1};{fmt(ringe)};{fmt(teiler)};{fmt(x_mm)};{fmt(y_mm)};{kamera_str}"
+                        export_lines.append(line)
+                        
+                    export_file = os.path.join(export_dir, f"WMSHOT_{match_id:06d}.csv")
+                    with open(export_file, "w", encoding="utf-8") as f:
+                        f.write("\n".join(export_lines))
+                        
+                    erfolgreich += 1
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                fehler += 1
+
+        msg = f"WM-Shot Export abgeschlossen!\n\nErfolgreich: {erfolgreich}\nFehler: {fehler}\n\nDateien liegen im Ordner:\n{os.path.abspath(export_dir)}"
+        messagebox.showinfo("TargetVision -> WM-Shot", msg)
 
     def delete_selected_entries(self):
         selected_items = self.tree.selection()

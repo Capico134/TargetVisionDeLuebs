@@ -870,41 +870,86 @@ class TargetTracker:
                         
                     default_name_l = getattr(self, 'last_player_name_l', sorted_players[0])
                     default_name_r = getattr(self, 'last_player_name_r', "")
+                    default_sn_l = getattr(self, 'last_sn_l', "")
+                    default_sn_r = getattr(self, 'last_sn_r', "")
                     
                     root_dialog = tk.Tk()
                     root_dialog.withdraw()
                     
                     dialog = tk.Toplevel(root_dialog)
                     dialog.title("Match Speichern")
-                    dialog.geometry("400x260")
+                    dialog.geometry("480x420")
                     dialog.attributes('-topmost', True)
                     
-                    tk.Label(dialog, text="Wer hat geschossen?\n(Name aus Liste wählen oder tippen)", font=('Arial', 11)).pack(pady=(10, 5))
+                    # Info-Text
+                    tk.Label(dialog, text="Wer hat geschossen?", font=('Arial', 11, 'bold')).pack(pady=(10, 5))
+                    tk.Label(dialog, text="(Bitte kein '/' im Namen verwenden!)", font=('Arial', 9), fg="#e74c3c").pack(pady=(0, 10))
                     
-                    tk.Label(dialog, text="Spieler 1 (Links oder Allein):", font=('Arial', 10, 'bold')).pack()
+                    # Frame für Spieler 1
+                    frame_p1 = tk.Frame(dialog)
+                    frame_p1.pack(fill='x', padx=20, pady=5)
+                    tk.Label(frame_p1, text="Spieler 1 (Links/Allein):", font=('Arial', 10, 'bold'), width=22, anchor='w').pack(side=tk.LEFT)
                     name_var_l = tk.StringVar(value=default_name_l)
-                    combo_l = ttk.Combobox(dialog, textvariable=name_var_l, values=sorted_players, font=('Arial', 12))
-                    combo_l.pack(pady=(0, 10), padx=30, fill='x')
+                    combo_l = ttk.Combobox(frame_p1, textvariable=name_var_l, values=sorted_players, font=('Arial', 11), width=18)
+                    combo_l.pack(side=tk.LEFT, padx=(0, 10))
                     combo_l.focus_set()
                     
-                    tk.Label(dialog, text="Spieler 2 (Rechts - Optional):", font=('Arial', 10, 'bold')).pack()
-                    name_var_r = tk.StringVar(value=default_name_r)
-                    combo_r = ttk.Combobox(dialog, textvariable=name_var_r, values=[""] + sorted_players, font=('Arial', 12))
-                    combo_r.pack(pady=(0, 10), padx=30, fill='x')
+                    # Startnummer 1
+                    frame_sn1 = tk.Frame(dialog)
+                    frame_sn1.pack(fill='x', padx=20, pady=2)
+                    tk.Label(frame_sn1, text="Startnummer 1:", font=('Arial', 10), width=22, anchor='w').pack(side=tk.LEFT)
+                    sn_var_l = tk.StringVar(value=default_sn_l)
+                    tk.Entry(frame_sn1, textvariable=sn_var_l, font=('Arial', 11), width=20).pack(side=tk.LEFT)
                     
-                    result = [None, None]
+                    tk.Frame(dialog, height=1, bg="#bdc3c7").pack(fill='x', padx=20, pady=10) # Trennlinie
+                    
+                    # Frame für Spieler 2
+                    frame_p2 = tk.Frame(dialog)
+                    frame_p2.pack(fill='x', padx=20, pady=5)
+                    tk.Label(frame_p2, text="Spieler 2 (Rechts - Opt.):", font=('Arial', 10, 'bold'), width=22, anchor='w').pack(side=tk.LEFT)
+                    name_var_r = tk.StringVar(value=default_name_r)
+                    combo_r = ttk.Combobox(frame_p2, textvariable=name_var_r, values=[""] + sorted_players, font=('Arial', 11), width=18)
+                    combo_r.pack(side=tk.LEFT, padx=(0, 10))
+                    
+                    # Startnummer 2
+                    frame_sn2 = tk.Frame(dialog)
+                    frame_sn2.pack(fill='x', padx=20, pady=2)
+                    tk.Label(frame_sn2, text="Startnummer 2:", font=('Arial', 10), width=22, anchor='w').pack(side=tk.LEFT)
+                    sn_var_r = tk.StringVar(value=default_sn_r)
+                    tk.Entry(frame_sn2, textvariable=sn_var_r, font=('Arial', 11), width=20).pack(side=tk.LEFT)
+                    
+                    tk.Frame(dialog, height=1, bg="#bdc3c7").pack(fill='x', padx=20, pady=10) # Trennlinie
+                    
+                    # Kommentar
+                    frame_kom = tk.Frame(dialog)
+                    frame_kom.pack(fill='x', padx=20, pady=5)
+                    tk.Label(frame_kom, text="Kommentar (Optional):", font=('Arial', 10, 'bold')).pack(anchor='w')
+                    kom_var = tk.StringVar(value="")
+                    tk.Entry(frame_kom, textvariable=kom_var, font=('Arial', 11)).pack(fill='x', pady=(5, 0))
+                    
+                    result = [None, None, None, None, None]
                     
                     def on_ok(e=None):
-                        result[0] = name_var_l.get().strip()
-                        result[1] = name_var_r.get().strip()
+                        p1 = name_var_l.get().strip()
+                        p2 = name_var_r.get().strip()
+                        
+                        if "/" in p1 or "/" in p2:
+                            messagebox.showwarning("Ungültiges Zeichen", "Das Zeichen '/' darf im Namen nicht verwendet werden!", master=dialog)
+                            return
+                            
+                        result[0] = p1
+                        result[1] = p2
+                        result[2] = sn_var_l.get().strip()
+                        result[3] = sn_var_r.get().strip()
+                        result[4] = kom_var.get().strip()
                         dialog.destroy()
                         
                     def on_cancel(e=None):
                         dialog.destroy()
                         
                     btn_frame = tk.Frame(dialog)
-                    btn_frame.pack(pady=5)
-                    tk.Button(btn_frame, text="Speichern", command=on_ok, font=('Arial', 11), bg='#4CAF50', fg='white', width=12).pack(side=tk.LEFT, padx=10)
+                    btn_frame.pack(pady=15)
+                    tk.Button(btn_frame, text="Speichern", command=on_ok, font=('Arial', 11, 'bold'), bg='#4CAF50', fg='white', width=12).pack(side=tk.LEFT, padx=10)
                     tk.Button(btn_frame, text="Abbrechen", command=on_cancel, font=('Arial', 11), width=12).pack(side=tk.LEFT, padx=10)
                     
                     dialog.bind('<Return>', on_ok)
@@ -913,14 +958,23 @@ class TargetTracker:
                     root_dialog.wait_window(dialog)
                     player_name_l = result[0]
                     player_name_r = result[1]
+                    sn_l = result[2]
+                    sn_r = result[3]
+                    kommentar = result[4]
                     root_dialog.destroy()
                     
+                    if player_name_l is None:
+                        return
+                        
                     if player_name_l and not player_name_r:
                         player_name_r = player_name_l
+                        sn_r = sn_l
                     
                     if player_name_l and player_name_r:
                         self.last_player_name_l = player_name_l
                         self.last_player_name_r = player_name_r if player_name_l != player_name_r else ""
+                        self.last_sn_l = sn_l
+                        self.last_sn_r = sn_r if player_name_l != player_name_r else ""
                         
                         log_msg = f"Speichere Match für {player_name_l} / {player_name_r}..." if player_name_l != player_name_r else f"Speichere Match für {player_name_l}..."
                         self.log("SYSTEM", log_msg, True)
@@ -960,7 +1014,8 @@ class TargetTracker:
                         best_orig_r = cv2.imread(path_r) if os.path.exists(path_r) else None
                         
                         # Hier startet der harte, blockierende I/O-Vorgang...
-                        if self.sm.save_current_match(player_name_l, player_name_r):
+                        if self.sm.save_current_match(player_name_l, player_name_r, sn_l, sn_r, kommentar):
+                        #if self.sm.save_current_match(player_name_l, player_name_r):
                             self.log("SYSTEM", "Match erfolgreich gespeichert!", True)
                             
                             if self.nutze_kamera_links: self.dm.clear_debug_images('left', keep_startmask=True)
