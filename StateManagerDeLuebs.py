@@ -288,10 +288,19 @@ class StateManager:
             self.shots = []
             if self.state_left: self.state_left.cumulative_mask = None
             if self.state_right: self.state_right.cumulative_mask = None
+            
+            # ---> KORREKTUR: HIER WERDEN DIE NULLPUNKTE NICHT GELÖSCHT! <---
+            # Beim "Match Speichern" bleibt die physikalische Scheibe im System. 
+            # Die Engine rechnet nahtlos als "Fortsetzung" auf denselben Koordinaten weiter.
+            
         else:
             self.shots = [s for s in self.shots if s['side'] != side]
             state = self.state_left if side == 'left' else self.state_right
             if state: state.cumulative_mask = None
+            
+            # ---> HIER BLEIBT ES: Manueller Hardware-Reset einer bestimmten Kamera! <---
+            # Der Nutzer hat aktiv Reset gedrückt, wir erzwingen eine neue Mittelpunktsuche.
+            self.nullpunkts[side] = None
             
         # 2. Match-ID hochzählen, wenn alles leer ist
         if not self.shots:
@@ -329,7 +338,12 @@ class StateManager:
                         # Scheibe ist direkt da -> Wir tun so, als ob sie gerade eingefahren wäre
                         state.is_initialized = False
                         state.target_present = False
-                        self.dm.write_log(f"SYSTEM: ▶️ {s.upper()} ist bereit. System wird im nächsten Frame automatisch kalibriert.")
+                        
+                        # ---> DER FIX: Erzwungene Stabilisierungsphase nach manuellem Reset!
+                        state.still_counter = 0 
+                        state.prev_gray = None # Zwingt check_motion zu einem sauberen Neustart
+                        
+                        self.dm.write_log(f"SYSTEM: ▶️ {s.upper()} ist bereit. Warte auf Stabilisierung für neue Kalibrierung.")
 
     def save_current_match(self, player_name_l="Schütze 1", player_name_r="Schütze 2", sn_l="", sn_r="", kommentar=""):
         """Erstellt die Match-JSON, packt sie ins ZIP und setzt das Match zurück."""

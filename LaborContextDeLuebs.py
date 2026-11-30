@@ -137,13 +137,19 @@ class LaborContext:
         # 4. Optische Parameter des Detectors auslesen
         lc = detector.lens_cache.get(side, {})
 
+        # ---> DER FIX: Wir trennen die Ansichten für Frame 0! <---
+        # orig_img = Was im Labor auf der rechten Seite (Modus 5) gezeigt wird (mit alten Löchern)
+        # live_img = Was in der Übersicht links gezeigt wird (die saubere Referenz)
+        
+        sicht_mit_loechern = cum_orig_img.copy() if cum_orig_img is not None else ref_img.copy()
+
         return FrameContext(
             frame_number=0,
             shots=[],
-            orig_img=ref_img.copy(),
+            orig_img=sicht_mit_loechern.copy(),  # <--- Geht nach Rechts in Modus 5
             ref_img=ref_img.copy(),
-            live_img=ref_img.copy(),
-            clean_live_img=cum_orig_img.copy(),
+            live_img=ref_img.copy(),             # <--- Geht nach Links in die Übersicht
+            clean_live_img=sicht_mit_loechern.copy(),
             history_mask=np.zeros((h, w), dtype=np.uint8),
             diff_image=np.zeros_like(ref_img),
             diff_gesamt_image=mask_img.copy() if mask_img is not None else np.zeros((h, w), dtype=np.uint8),
@@ -164,7 +170,6 @@ class LaborContext:
             log_text=app.log_text.get("1.0", tk.END),
             is_cached_run=True,
             
-            # Modus 4 muss für Bild 0 genullt sein
             raw_diff=np.zeros((h, w), dtype=np.uint8),
             thresh_raw=np.zeros((h, w), dtype=np.uint8)
         )

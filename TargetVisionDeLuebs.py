@@ -350,8 +350,13 @@ class TargetTracker:
                 state._startup_moving = False
                 
                 feedback = self.detector.set_reference_image(frame, state.side)
-                if state.side == 'left': self.calib_feedback_left = feedback
-                else: self.calib_feedback_right = feedback
+                if feedback:
+                    if state.side == 'left': 
+                        self.calib_feedback_left = feedback
+                    else: 
+                        self.calib_feedback_right = feedback
+                    # ---> ELA FIX: Sag dem StateManager sofort, was Sache ist! <---
+                    self.sm.set_nullpunkt(state.side, feedback['cx'], feedback['cy'])
                 
                 self.log(state.side, "-" * 60)
                 state.is_initialized = True
@@ -393,17 +398,16 @@ class TargetTracker:
                     self.renderer.trigger_zoom(state.side, zoom_frame)
                     self.flush_camera_buffers(2)
 
-        # ---> ELA FIX: Hat die Engine die Scheibe gerade in diesem Moment neu erkannt? <---
-        if state.target_present and not war_vorher_da:
-            ref_img = self.detector.ref_left if state.side == 'left' else self.detector.ref_right
-            if ref_img is not None:
-                feedback = self.detector.ninja_kalibrierungs_check(ref_img, state.side)
-                if feedback:
-                    feedback['time'] = time.time()  # Startet die 15-Sekunden-Anzeige
-                    if state.side == 'left': 
-                        self.calib_feedback_left = feedback
-                    else: 
-                        self.calib_feedback_right = feedback
+        ## ---> ELA FIX: Hat die Engine die Scheibe gerade in diesem Moment neu erkannt? <---
+        #if state.target_present and not war_vorher_da:
+        #    feedback = getattr(state, 'latest_feedback', None)
+        #    if feedback:
+        #        feedback['time'] = time.time()  # Startet die 15-Sekunden-Anzeige
+        #        if state.side == 'left': 
+        #            self.calib_feedback_left = feedback
+        #        else: 
+        #            self.calib_feedback_right = feedback
+        #    state.latest_feedback = None
 
 #    def read_frames(self):
 #        frame_l, frame_r = None, None
@@ -859,11 +863,22 @@ class TargetTracker:
                     self.log("SYSTEM", "Frage nach Spielername...")
                     
                     player_counts = {}
+                    latest_sn_map = {}
+                    # Gehe die Highscore chronologisch durch (älteste bis neueste, um die LETZTE Startnummer zu behalten)
+                    # Normalerweise ist data so sortiert, dass die neusten hinten angehängt werden.
                     for entry in self.sm.hm.data:
                         names = entry.get("spieler", "Unbekannt").split(" / ")
-                        for p in names:
-                            p = p.strip()
-                            player_counts[p] = player_counts.get(p, 0) + 1
+                        
+                        p1 = names[0].strip()
+                        player_counts[p1] = player_counts.get(p1, 0) + 1
+                        if entry.get("startnummer_links"):
+                            latest_sn_map[p1] = (entry.get("startnummer_links"), entry.get("timestamp"))
+                            
+                        if len(names) > 1:
+                            p2 = names[1].strip()
+                            player_counts[p2] = player_counts.get(p2, 0) + 1
+                            if entry.get("startnummer_rechts"):
+                                latest_sn_map[p2] = (entry.get("startnummer_rechts"), entry.get("timestamp"))
                     
                     sorted_players = sorted(player_counts.keys(), key=lambda x: player_counts[x], reverse=True)
                     if not sorted_players: sorted_players = ["Schütze 1"]
@@ -872,6 +887,26 @@ class TargetTracker:
                     default_name_r = getattr(self, 'last_player_name_r', "")
                     default_sn_l = getattr(self, 'last_sn_l', "")
                     default_sn_r = getattr(self, 'last_sn_r', "")
+                    
+                    import datetime as dt
+                    today = dt.date.today()
+                    
+                    def get_sn_and_warn(name, current_sn):
+                        if not current_sn and name in latest_sn_map:
+                            sn, timestamp_str = latest_sn_map[name]
+                            warn_txt = ""
+                            if timestamp_str:
+                                try:
+                                    last_date = dt.datetime.strptime(timestamp_str, "%d.%m.%y %H:%M:%S").date()
+                                    if last_date < today:
+                                        warn_txt = f"Letzter Start: {last_date.strftime('%d.%m.')} (Prüfen!)"
+                                except Exception:
+                                    pass
+                            return sn, warn_txt
+                        return current_sn, ""
+                        
+                    default_sn_l, warn_l = get_sn_and_warn(default_name_l, default_sn_l)
+                    default_sn_r, warn_r = get_sn_and_warn(default_name_r, default_sn_r)
                     
                     root_dialog = tk.Tk()
                     root_dialog.withdraw()
@@ -894,6 +929,10 @@ class TargetTracker:
                     combo_l.pack(side=tk.LEFT, padx=(0, 10))
                     combo_l.focus_set()
                     
+                    # Info-Label für veraltete Startnummer Links
+                    lbl_warn_l = tk.Label(frame_p1, text=warn_l, font=('Arial', 8), fg="#e67e22")
+                    lbl_warn_l.pack(side=tk.LEFT)
+                    
                     # Startnummer 1
                     frame_sn1 = tk.Frame(dialog)
                     frame_sn1.pack(fill='x', padx=20, pady=2)
@@ -911,12 +950,30 @@ class TargetTracker:
                     combo_r = ttk.Combobox(frame_p2, textvariable=name_var_r, values=[""] + sorted_players, font=('Arial', 11), width=18)
                     combo_r.pack(side=tk.LEFT, padx=(0, 10))
                     
+                    # Info-Label für veraltete Startnummer Rechts
+                    lbl_warn_r = tk.Label(frame_p2, text=warn_r, font=('Arial', 8), fg="#e67e22")
+                    lbl_warn_r.pack(side=tk.LEFT)
+                    
                     # Startnummer 2
                     frame_sn2 = tk.Frame(dialog)
                     frame_sn2.pack(fill='x', padx=20, pady=2)
                     tk.Label(frame_sn2, text="Startnummer 2:", font=('Arial', 10), width=22, anchor='w').pack(side=tk.LEFT)
                     sn_var_r = tk.StringVar(value=default_sn_r)
                     tk.Entry(frame_sn2, textvariable=sn_var_r, font=('Arial', 11), width=20).pack(side=tk.LEFT)
+                    
+                    # --- AUTO-FILL LOGIK ---
+                    def on_name_selected(event, side):
+                        name = event.widget.get().strip()
+                        sn, warn_txt = get_sn_and_warn(name, "")
+                        if side == 'l':
+                            if sn: sn_var_l.set(sn)
+                            lbl_warn_l.config(text=warn_txt)
+                        else:
+                            if sn: sn_var_r.set(sn)
+                            lbl_warn_r.config(text=warn_txt)
+                                    
+                    combo_l.bind("<<ComboboxSelected>>", lambda e: on_name_selected(e, 'l'))
+                    combo_r.bind("<<ComboboxSelected>>", lambda e: on_name_selected(e, 'r'))
                     
                     tk.Frame(dialog, height=1, bg="#bdc3c7").pack(fill='x', padx=20, pady=10) # Trennlinie
                     
@@ -1443,10 +1500,10 @@ class TargetTracker:
             
             # 1. Reset ausführen
             if self.trigger_reset_left:
-                self.execute_manual_reset('left', self.last_raw_frame_l, self.last_raw_frame_r)
+                self.execute_manual_reset('left', frame_l, frame_r)
                 self.trigger_reset_left = False
             if self.trigger_reset_right:
-                self.execute_manual_reset('right', self.last_raw_frame_l, self.last_raw_frame_r)
+                self.execute_manual_reset('right', frame_l, frame_r)
                 self.trigger_reset_right = False
             
             self.process_edits()

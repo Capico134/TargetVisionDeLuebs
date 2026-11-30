@@ -1729,31 +1729,24 @@ class TargetDetector:
             return False
 
     def check_background_and_evaluate(self, frame, state):
-        current_ref = self.ref_left if state.side == 'left' else self.ref_right
         bg_visible, bg_percent = state.is_background_visible(frame)
-        diff = bg_percent - state.min_area 
         
-        # ---> NEU: Immer transparent loggen, was die Hintergrund-Analyse sieht! <---
+        # ---> IMMER LOGGEN WAS DIE FARBANALYSE SIEHT <---
         status_str = "WAND (Scheibe weg)" if bg_visible else "SCHEIBE (Aktiv)"
         self.log(state.side, f"🔎 Hintergrund-Check: {bg_percent:.1f}% Wandfarbe -> {status_str} (Limit: {state.min_area}%)")
         
         if bg_visible:
             if state.target_present:
-                self.log(state.side, "⚠️ Scheibe außer Sicht -> Warte auf Zielscheibe...", True)
+                # Wir legen die Kamera schlafen, aber wir löschen NICHT das Referenzbild!
+                self.log(state.side, "⚠️ Scheibe außer Sicht -> Pausiere Auswertung...", True)
                 state.target_present = False
-            else:
-                self.log(state.side, "⏸️ Auswertung blockiert: Scheibe laut Farbanalyse immer noch nicht zurück.")
                 
-            return False  # <--- WICHTIG: Signal weitergeben
+            return False
+            
         else:
             if not state.target_present:
-                self.log(state.side, "✅ Scheibe wieder im Bild erkannt! Starte Auswertung...", True)
+                self.log(state.side, "▶️ Scheibe wieder im Bild -> Setze Auswertung fort.", True)
                 state.target_present = True
                 
-                if current_ref is None:
-                    self.set_reference_image(frame, state.side)
-                    return False  # <--- WICHTIG: Signal weitergeben
-                else:
-                    return self.detect_new_shot(frame, state.side)
-            else:
-                return self.detect_new_shot(frame, state.side)
+            # Die Scheibe ist da, das Referenzbild vom Start existiert noch. Wir werten einfach aus!
+            return self.detect_new_shot(frame, state.side)
