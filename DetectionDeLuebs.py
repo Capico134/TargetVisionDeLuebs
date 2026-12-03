@@ -369,7 +369,10 @@ class TargetDetector:
     # =========================================================================
     def align_frame_by_shots(self, reference_bgr, current_normalized, side):
         """Zweistufige Image Registration: 1. Grob über Zielscheibe, 2. Fein über Schusslöcher"""
+        # Wir nutzen aktuelle Schüsse UND historische Schüsse als Ankerpunkte!
         prev_shots = self.sm.get_shots_for_side(side)
+        if hasattr(self.sm, 'get_historical_shots_for_side'):
+            prev_shots.extend(self.sm.get_historical_shots_for_side(side))
         h, w = current_normalized.shape[:2]
 
         # =========================================================================
@@ -1495,7 +1498,8 @@ class TargetDetector:
                 
                 # 1. Prüfung gegen Historie (alte Treffer aus vorherigen Frames) -> Sehr streng (0.15)
                 clipping_factor_history = self.clipping_factor_history
-                for shot in self.sm.shots:
+                all_known_shots = self.sm.shots + getattr(self.sm, 'historical_shots', [])
+                for shot in all_known_shots:
                     if shot['side'] == side:
                         dist = np.hypot(shot['pos'][0] - cx, shot['pos'][1] - cy)
                         if dist < current_caliber_radius * clipping_factor_history:

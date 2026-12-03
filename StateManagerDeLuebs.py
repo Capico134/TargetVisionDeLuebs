@@ -140,6 +140,8 @@ class StateManager:
         self.match_start_mono = time.monotonic()
         self.current_match_id = self.get_next_match_id()
         self.shots = []
+        # ---> NEU: Physische Löcher auf der Scheibe, die nicht mehr zum aktuellen Match gehören
+        self.historical_shots = []
         # ---> NEU: Speicher für die Nullpunkte beider Kameras
         self.nullpunkts = {'left': None, 'right': None}
         # --- NEU ---
@@ -281,6 +283,9 @@ class StateManager:
     def get_shots_for_side(self, side):
         return [s for s in self.shots if s['side'] == side]
 
+    def get_historical_shots_for_side(self, side):
+        return [s for s in getattr(self, 'historical_shots', []) if s['side'] == side]
+
     def reset_match(self, side, frame_l=None, frame_r=None):
         """ELA: Setzt das Match zurück und prüft (bei manuellem Reset) die Zielscheiben."""
         # 1. Alte Schüsse und Masken löschen
@@ -295,11 +300,13 @@ class StateManager:
             
         else:
             self.shots = [s for s in self.shots if s['side'] != side]
+            # ---> NEU: Hardware-Reset löscht natürlich auch die alte Historie dieser Kamera!
+            self.historical_shots = [s for s in getattr(self, 'historical_shots', []) if s['side'] != side]
+            
             state = self.state_left if side == 'left' else self.state_right
             if state: state.cumulative_mask = None
             
             # ---> HIER BLEIBT ES: Manueller Hardware-Reset einer bestimmten Kamera! <---
-            # Der Nutzer hat aktiv Reset gedrückt, wir erzwingen eine neue Mittelpunktsuche.
             self.nullpunkts[side] = None
             
         # 2. Match-ID hochzählen, wenn alles leer ist
@@ -378,6 +385,9 @@ class StateManager:
         
         ringe_str = match_data["metadata"]["gesamt_ringe_anzeige"]
         self.dm.write_log(f"SYSTEM: 🏆 Match {self.get_formatted_match_id()} gespeichert (Ringe: {ringe_str})!")
+        
+        # ---> ELA FIX: Physische Treffer für Verschiebungskorrektur und Anti-Doppelzählung archivieren!
+        self.historical_shots.extend(self.shots)
         
         self.reset_match('all')
         return True
@@ -465,9 +475,27 @@ class StateManager:
         }
 
         timeline = []
+        
+        # ---> DER FIX: Wir werfen aktuelle UND historische Treffer in denselben Topf! <---
+        # Wir müssen sie nur mit einem Flag versehen, damit wir später wissen, wer wer ist.
+        all_shots_to_export = []
+        
+        # 1. Die echten, aktuellen Schüsse (gehören zur Wertung)
         for s in self.shots:
+            s_copy = dict(s) # Flache Kopie, um das Original nicht zu verändern
+            s_copy['is_historical'] = False
+            all_shots_to_export.append(s_copy)
+            
+        # 2. Die historischen Schüsse (nur noch Ankerpunkte für die Engine)
+        if hasattr(self, 'historical_shots'):
+            for s in self.historical_shots:
+                s_copy = dict(s)
+                s_copy['is_historical'] = True
+                all_shots_to_export.append(s_copy)
+
+        for s in all_shots_to_export:
             timeline.append({
-                "t": round(float(s['t_mono']), 3),
+                "t": round(float(s.get('t_mono', 0.0)), 3),
                 "s": "l" if s['side'] == 'left' else "r",
                 "x": round(float(s['pos'][0]), 4),
                 "y": round(float(s['pos'][1]), 4),
@@ -477,7 +505,8 @@ class StateManager:
                 "winner_method": str(s.get('winner_method', 'Unbekannt')),
                 "shift_x": int(s.get('shift_x', 0)),
                 "shift_y": int(s.get('shift_y', 0)),
-                "edited": bool(s.get('is_edited', False))
+                "edited": bool(s.get('is_edited', False)),
+                "is_historical": bool(s.get('is_historical', False)) # <--- Unser Marker für die Zeitmaschine!
             })
 
         return {"metadata": metadata, "timeline": timeline}
@@ -485,6 +514,9 @@ class StateManager:
     def load_match_state(self, match_data):
         """ELA: Überschreibt den aktuellen Live-Status mit Daten aus einer JSON."""
         self.shots = []
+        # ---> WICHTIG: Die Historie vor dem Laden immer leer fegen! <---
+        self.historical_shots = [] 
+        
         meta = match_data.get('metadata', {})
         self.current_match_id = meta.get('match_id', self.current_match_id)
         
@@ -498,21 +530,33 @@ class StateManager:
         for h in match_data.get('timeline', []):
             side_str = 'left' if h['s'] == 'l' else 'right'
             bp = h.get('base_pos', [h['x'], h['y']])
-            ep = h.get('end_pos', [h['x'], h['y']]) # <--- NEU: Endpunkt auslesen
-            self.shots.append({
+            ep = h.get('end_pos', [h['x'], h['y']])
+            
+            shot_dict = {
                 'side': side_str,
                 'pos': (h['x'], h['y']),
                 'base_pos': (bp[0], bp[1]),
-                'end_pos': (ep[0], ep[1]),          # <--- NEU: Endpunkt wiederherstellen
+                'end_pos': (ep[0], ep[1]),          
                 'area': h.get('a', 0.0),
                 'score': h.get('score', 0.0),
                 'cv_score': h.get('cv_score', 0.0),
                 't_mono': h.get('t', 0.0),
                 'timestamp': time.time(),
                 'is_new': False,
-                'is_edited': h.get('edited', False)
-            })
-        self.dm.write_log(f"SYSTEM: 🔄 Status aus Handover wiederhergestellt ({len(self.shots)} Treffer).")
+                'is_edited': h.get('edited', False),
+                # Die Metadaten für die Verschiebungskorrektur wieder mitnehmen
+                'shift_x': h.get('shift_x', 0),
+                'shift_y': h.get('shift_y', 0)
+            }
+            
+            # ---> DER SORTIER-HUT <---
+            # Gehört der Schuss zur aktuellen Wertung oder ist er nur noch ein alter Anker?
+            if h.get('is_historical', False):
+                self.historical_shots.append(shot_dict)
+            else:
+                self.shots.append(shot_dict)
+                
+        self.dm.write_log(f"SYSTEM: 🔄 Status aus Handover wiederhergestellt (Aktuell: {len(self.shots)} | Historie: {len(self.historical_shots)} Treffer).")
 
     def update_shot(self, shot_ref, new_x, new_y, new_score):
         """Aktualisiert die Koordinaten und den Score eines existierenden Schusses."""

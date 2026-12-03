@@ -101,7 +101,38 @@ class LaborContext:
 
     def reset(self):
         self.frame_cache = {'left': {}, 'right': {}}
+
+    def _inject_historical_data(self, d_sm, match_data):
+        """ELA: Füttert einen frischen StateManager mit Nullpunkten UND historischen Schüssen aus dem ZIP."""
+        if not match_data: return
         
+        # 1. Nullpunkte setzen
+        meta = match_data.get('metadata', {})
+        for s in ['left', 'right']:
+            c_key = 'center_l' if s == 'left' else 'center_r'
+            if meta.get(c_key):
+                d_sm.set_nullpunkt(s, meta[c_key][0], meta[c_key][1])
+                
+        # 2. Historische Schüsse (Zeitkapsel-Anker) rekonstruieren
+        d_sm.historical_shots = []
+        for h in match_data.get('timeline', []):
+            if h.get('is_historical', False):
+                s_str = 'left' if h['s'] == 'l' else 'right'
+                bp = h.get('base_pos', [h['x'], h['y']])
+                ep = h.get('end_pos', [h['x'], h['y']])
+                d_sm.historical_shots.append({
+                    'side': s_str,
+                    'pos': (h['x'], h['y']),
+                    'base_pos': (bp[0], bp[1]),
+                    'end_pos': (ep[0], ep[1]),
+                    'area': h.get('a', 0.0),
+                    'score': h.get('score', 0.0),
+                    'cv_score': h.get('cv_score', 0.0),
+                    'shift_x': h.get('shift_x', 0),
+                    'shift_y': h.get('shift_y', 0),
+                    'is_historical': True
+                })
+    
     def get_current_context(self) -> Optional[FrameContext]:
         return self.frame_cache.get(self.current_side, {}).get(self.current_frame_idx)
         
@@ -195,14 +226,10 @@ class LaborContext:
         detector.set_reference_image(ref_img, side)
 
         # 2. DANACH zwingen wir der Engine unsere historischen/WASD-Metadaten auf!
-        # ---> ELA-FIX: Das Model (LaborContext) liest seine EIGENEN Matchdaten! <---
         if self.original_match_data:
-            meta = self.original_match_data.get('metadata', {})
-            center_key = 'center_l' if side == 'left' else 'center_r'
-            if meta.get(center_key):
-                cx, cy = meta[center_key][0], meta[center_key][1]
-                # Wir überschreiben die lokalen config-Daten des StateManagers mit den historischen!
-                d_sm.set_nullpunkt(side, cx, cy)
+            self._inject_historical_data(d_sm, self.original_match_data)
+            cx, cy = d_sm.nullpunkts.get(side, (0, 0))
+            if cx or cy:
                 app.print_log("SYSTEM", f"🎯 Aktiver Nullpunkt {side.upper()} (aus Match-Daten): X:{cx:.2f} Y:{cy:.2f}")
 
         # ==========================================================
@@ -506,16 +533,13 @@ class LaborContext:
         detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None) 
 
         for s in ['left', 'right']:
-            ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
-            if ref_name:
-                ref_img = app.get_img(ref_name)
-                detector.set_reference_image(ref_img, s)
-                
-                if getattr(app, 'original_match_data', None):
-                    meta = app.original_match_data.get('metadata', {})
-                    center_key = 'center_l' if s == 'left' else 'center_r'
-                    if meta.get(center_key):
-                        d_sm.set_nullpunkt(s, meta[center_key][0], meta[center_key][1])
+            # Oben nach der d_sm Erstellung direkt die Historie impfen!
+            self._inject_historical_data(d_sm, app.original_match_data)
+            
+            for s in ['left', 'right']:
+                ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
+                if ref_name:
+                    detector.set_reference_image(app.get_img(ref_name), s)
             
             startmask_name = next((f for f in app.all_files if f"cumulative_startmask_{s}" in f), None)
             if startmask_name:
@@ -688,10 +712,11 @@ class LaborContext:
             d_sm = StateManager(d_config, d_dm)
             detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None) 
 
+            self._inject_historical_data(d_sm, app.original_match_data) # <--- Einfach hier aufrufen!
+            
             for s in ['left', 'right']:
                 state = d_sm.state_left if s == 'left' else d_sm.state_right
-                if not state:
-                    continue 
+                if not state: continue 
                     
                 ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
                 if ref_name:
@@ -977,18 +1002,33 @@ class LaborContext:
                 new_match_data["metadata"]["treffer_rechts"] = len(shots_r)
                 new_match_data["metadata"]["gesamtpunkte"] = len(d_sm.shots)
                 
+                # ---> ELA FIX: Historische Schüsse und aktuelle Schüsse für den Export vereinen! <---
+                all_shots_to_export = []
                 for s in d_sm.shots:
+                    s_copy = dict(s)
+                    s_copy['is_historical'] = False
+                    all_shots_to_export.append(s_copy)
+                    
+                for s in getattr(d_sm, 'historical_shots', []):
+                    s_copy = dict(s)
+                    s_copy['is_historical'] = True
+                    all_shots_to_export.append(s_copy)
+
+                for s in all_shots_to_export:
                     side_char = "l" if s['side'] == 'left' else "r"
                     new_match_data["timeline"].append({
                         "t": float(len(new_match_data["timeline"]) + 1.0),
                         "s": side_char,
                         "x": round(float(s['pos'][0]), 4),
                         "y": round(float(s['pos'][1]), 4),
-                        "a": round(float(s['area']), 1),
+                        "a": round(float(s.get('area', 0.0)), 1),
                         "score": float(s.get('score', 0.0)),
                         "cv_score": round(float(s.get('cv_score', 0.0)), 1),
                         "winner_method": str(s.get('winner_method', 'Unbekannt')),
-                        "edited": False
+                        "shift_x": int(s.get('shift_x', 0)),
+                        "shift_y": int(s.get('shift_y', 0)),
+                        "edited": False,
+                        "is_historical": bool(s.get('is_historical', False))
                     })
                 
                 backup_nachher_path = os.path.join(export_dir, f"{safe_basename}_Nachher_{timestamp}.zip")
