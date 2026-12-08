@@ -327,6 +327,7 @@ abriss_min_hebel = 0.0
 blur_kernel_size = 7
 detail_export_aktiv = no
 verschiebungskorrektur = no
+min_contrast_stddev = 5.0
 
 [Timing]
 # Bildwiederholrate/Haupttakt in Millisekunden (33 ms entspricht ca. 30 FPS).
