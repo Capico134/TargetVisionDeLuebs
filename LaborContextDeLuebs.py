@@ -781,35 +781,209 @@ class LaborContext:
 
         current_path = getattr(app, 'current_zip_path', '')
 
-        changed_items = [] 
-        changed_keys = []
+        #changed_items = [] 
+        #changed_keys = []
+        #print("\n" + "="*60)
+        #print("🔍 [SMART-SAVE DIAGNOSE] Starte Parameter-Abgleich...")
+        #print("="*60)
+        #
+        #if app.package_data and 'config' in app.package_data:
+        #    config_ram = app.package_data['config']
+        #    
+        #    for section in config_ram.sections():
+        #        for key, curr_val_raw in config_ram.items(section):
+        #            curr_val = str(curr_val_raw).strip()
+        #            orig_val = app.get_orig_config_value(section, key, fallback=None)
+        #            
+        #            if orig_val is not None:
+        #                if app.is_config_value_changed(section, key, curr_val):
+        #                    print(f"  🔴 [GEÄNDERT] [{section}] {key} -> Alt: '{orig_val}' | Neu: '{curr_val}'")
+        #                    changed_items.append((section, key, orig_val, curr_val))
+        #                    changed_keys.append(f"[{section}] {key}" if key in ('rgb_r', 'rgb_g', 'rgb_b', 'tolerance', 'min_area_percent', 'cut_top', 'cut_bottom', 'cut_left', 'cut_right') else key)
+        #                else:
+        #                    print(f"  🟢 [Gleich]   [{section}] {key}")
+        #            else:
+        #                print(f"  ⚠️ [Kein Originalwert im Snapshot] [{section}] {key} (Neu angelegt: '{curr_val}')")
+        #                changed_items.append((section, key, None, curr_val))
+        #                changed_keys.append(key)
+        #
+        #print("="*60)
+        #print(f"📋 Endergebnis: {len(changed_items)} geänderte Parameter erkannt -> {changed_keys}")
+        #print("="*60 + "\n")
+
+        ##########START
+
+
+        # Echte lokale config.ini sauber und rein lesend über den DateiManager holen
+        disk_config = self.dm.read_config_readonly()
+
+        def values_differ(val_a, val_b):
+            a_str = str(val_a).strip().strip('\'"').strip()
+            b_str = str(val_b).strip().strip('\'"').strip()
+            a_low, b_low = a_str.lower(), b_str.lower()
+
+            bool_true = ('1', 'true', 'yes', 'on')
+            bool_false = ('0', 'false', 'no', 'off')
+            if (a_low in bool_true or a_low in bool_false) and (b_low in bool_true or b_low in bool_false):
+                return (a_low in bool_true) != (b_low in bool_true)
+
+            try:
+                return abs(float(a_str) - float(b_str)) > 1e-9
+            except ValueError:
+                return a_str != b_str
+
+        labor_changed_items = []  # (section, key, disk_val, curr_val) -> aktiv im Labor verstellt (vs. ZIP)
+        other_disk_diffs = []     # (section, key, disk_val, curr_val) -> unverändert im Labor, aber != lokale config.ini
+
         print("\n" + "="*60)
-        print("🔍 [SMART-SAVE DIAGNOSE] Starte Parameter-Abgleich...")
+        print("🔍 [SMART-SAVE DIAGNOSE] Zwei-Ebenen-Abgleich (ZIP & lokale config.ini)...")
         print("="*60)
 
         if app.package_data and 'config' in app.package_data:
             config_ram = app.package_data['config']
-            
+
             for section in config_ram.sections():
                 for key, curr_val_raw in config_ram.items(section):
                     curr_val = str(curr_val_raw).strip()
-                    orig_val = app.get_orig_config_value(section, key, fallback=None)
-                    
-                    if orig_val is not None:
-                        if app.is_config_value_changed(section, key, curr_val):
-                            print(f"  🔴 [GEÄNDERT] [{section}] {key} -> Alt: '{orig_val}' | Neu: '{curr_val}'")
-                            changed_items.append((section, key, orig_val, curr_val))
-                            changed_keys.append(f"[{section}] {key}" if key in ('rgb_r', 'rgb_g', 'rgb_b', 'tolerance', 'min_area_percent', 'cut_top', 'cut_bottom', 'cut_left', 'cut_right') else key)
-                        else:
-                            print(f"  🟢 [Gleich]   [{section}] {key}")
-                    else:
-                        print(f"  ⚠️ [Kein Originalwert im Snapshot] [{section}] {key} (Neu angelegt: '{curr_val}')")
-                        changed_items.append((section, key, None, curr_val))
-                        changed_keys.append(key)
+                    orig_zip_val = app.get_orig_config_value(section, key, fallback=None)
+                    changed_in_labor = (orig_zip_val is None) or app.is_config_value_changed(section, key, curr_val)
 
+                    disk_val = str(disk_config.get(section, key)).strip() if disk_config.has_option(section, key) else None
+                    differs_from_disk = (disk_val is None) or values_differ(disk_val, curr_val)
+
+                    if changed_in_labor:
+                        print(f"  🔴 [LABOR]    [{section}] {key} -> ZIP: '{orig_zip_val}' | Lokal: '{disk_val}' | Neu: '{curr_val}'")
+                        labor_changed_items.append((section, key, disk_val, curr_val))
+                    elif differs_from_disk:
+                        print(f"  🟠 [LOKAL!=]  [{section}] {key} -> Lokal: '{disk_val}' | ZIP: '{curr_val}'")
+                        other_disk_diffs.append((section, key, disk_val, curr_val))
+                    else:
+                        print(f"  🟢 [Gleich]   [{section}] {key}")
+
+        total_disk_diffs = len(labor_changed_items) + len(other_disk_diffs)
         print("="*60)
-        print(f"📋 Endergebnis: {len(changed_items)} geänderte Parameter erkannt -> {changed_keys}")
+        print(f"📋 Ergebnis: {len(labor_changed_items)} im Labor geändert | {len(other_disk_diffs)} weitere Abweichungen zur lokalen config.ini")
         print("="*60 + "\n")
+
+        apply_mode = "ALL"
+
+        if not current_path:
+            titel = "Globale Einstellungen speichern"
+            text = "Möchtest du diese Werte direkt in die System-Konfiguration schreiben?\n\n▶ Sie gelten ab sofort als Standard für alle NEUEN Matches.\n\nDas Labor wird danach geschlossen."
+            if not messagebox.askyesno(titel, text):
+                return
+
+        elif os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
+            titel = "Live-System aktualisieren"
+            text = "Möchtest du diese Einstellungen an das laufende System am Schießstand senden?\n\n▶ Das aktuelle Match wird sofort damit fortgesetzt.\n▶ Das Labor wird danach geschlossen."
+            if not messagebox.askyesno(titel, text):
+                return
+
+        else:
+            if not labor_changed_items and not other_disk_diffs:
+                titel = "Keine Unterschiede erkannt"
+                text = (
+                    "Die Konfiguration im Labor ist bereits zu 100 % identisch mit deiner lokalen config.ini.\n\n"
+                    "Möchtest du sie trotzdem erneut speichern?"
+                )
+                if not messagebox.askyesno(titel, text):
+                    return
+                apply_mode = "ALL"
+            else:
+                def format_diff_lines(items, max_len=99):
+                    lines = []
+                    for sec, k, d_v, c_v in items[:max_len]:
+                        if d_v is None:
+                            lines.append(f"• [{sec}] {k}: (fehlt lokal) ➔ {c_v}")
+                        else:
+                            lines.append(f"• [{sec}] {k}: {d_v} ➔ {c_v}")
+                    if len(items) > max_len:
+                        lines.append(f"... und {len(items) - max_len} weitere.")
+                    return "\n".join(lines)
+
+                titel = "Intelligentes Speichern (Smart-Save)"
+                msg_parts = ["Du betrachtest gerade ein historisches Match-Paket.\n"]
+
+                if labor_changed_items:
+                    msg_parts.append(
+                        f"🔴 IM LABOR GEÄNDERT ({len(labor_changed_items)}) – wird bei [Nur Geänderte] übernommen:\n"
+                        f"{format_diff_lines(labor_changed_items)}\n"
+                    )
+                else:
+                    msg_parts.append("ℹ️ Du hast im Labor selbst keine Parameter verändert.\n")
+
+                if other_disk_diffs:
+                    msg_parts.append(
+                        f"🟠 WEITERE ABWEICHUNGEN ZUR LOKALEN config.ini ({len(other_disk_diffs)}) – werden ZUSÄTZLICH bei [Alles Überschreiben] geändert:\n"
+                        f"{format_diff_lines(other_disk_diffs)}\n"
+                    )
+
+                msg_parts.append("Wie möchtest du speichern?")
+                msg = "\n".join(msg_parts)
+
+                def custom_prompt():
+                    result = tk.StringVar(value="")
+                    dlg = tk.Toplevel(app.root)
+                    dlg.title(titel)
+                    sf = app.root.winfo_fpixels('1i') / 96.0
+                    w, h = int(620 * sf), int(480 * sf)
+                    dlg.geometry(f"{w}x{h}")
+                    dlg.attributes('-topmost', True)
+                    dlg.focus_force()
+
+                    btn_frame = tk.Frame(dlg, pady=12, bg="#f0f0f0")
+                    btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
+
+                    def set_res(val):
+                        result.set(val)
+                        dlg.destroy()
+
+                    if labor_changed_items:
+                        tk.Button(
+                            btn_frame,
+                            text=f"Nur Geänderte ({len(labor_changed_items)})",
+                            bg="#27ae60", fg="white", font=("Arial", 10, "bold"),
+                            command=lambda: set_res("CHANGED")
+                        ).pack(side=tk.LEFT, padx=15)
+
+                    tk.Button(
+                        btn_frame,
+                        text=f"Alles Überschreiben ({total_disk_diffs})",
+                        bg="#e74c3c", fg="white", font=("Arial", 10, "bold"),
+                        command=lambda: set_res("ALL")
+                    ).pack(side=tk.LEFT, padx=15)
+
+                    tk.Button(
+                        btn_frame,
+                        text="Abbrechen",
+                        font=("Arial", 10),
+                        command=lambda: set_res("CANCEL")
+                    ).pack(side=tk.RIGHT, padx=15)
+
+                    text_frame = tk.Frame(dlg)
+                    text_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=15)
+
+                    scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
+                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+                    txt_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Arial", 10), yscrollcommand=scrollbar.set, bg="#fafafa", padx=10, pady=10)
+                    txt_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                    scrollbar.config(command=txt_widget.yview)
+
+                    txt_widget.insert(tk.END, msg)
+                    txt_widget.config(state=tk.DISABLED)
+
+                    app.root.wait_window(dlg)
+                    return result.get()
+
+                choice = custom_prompt()
+                if choice == "CANCEL" or choice == "":
+                    return
+                apply_mode = choice
+        
+        ##########ENDE
+
+
 
         apply_mode = "ALL"
         
@@ -925,7 +1099,7 @@ class LaborContext:
             if config_ram:
                 if apply_mode == "CHANGED":
                     disk_config_ram = self.dm.load_or_create_config()
-                    for sec, key, _, curr_val in changed_items:
+                    for sec, key, _, curr_val in labor_changed_items:
                         val_actual = config_ram.get(sec, key, fallback=curr_val)
                         if not disk_config_ram.has_section(sec):
                             disk_config_ram.add_section(sec)

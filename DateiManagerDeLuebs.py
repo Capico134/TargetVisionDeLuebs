@@ -54,6 +54,14 @@ class DateiManager:
         header_msg = f"=== DIGITALE TREFFERANZEIGE LOG - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ==="
         self.log_buffer.append(header_msg)
 
+    def read_config_readonly(self):
+        """Liest die lokale config.ini rein lesend (ohne Auto-Patches oder Datei-Erstellung)."""
+        config = AuditedConfigParser(log_callback=None)
+        config.optionxform = str
+        if os.path.exists(self.CONFIG_FILE):
+            config.read(self.CONFIG_FILE, encoding='utf-8')
+        return config
+
     def write_log(self, log_msg):
         """Schreibt eine Nachricht in die Konsole und puffert sie im RAM (0% Festplatten-Last)."""
         # 1. Sofortige Ausgabe in der CMD-Konsole für Live-Feedback
