@@ -146,26 +146,23 @@ class TargetDetector:
         live_float += diff
         return np.clip(live_float, 0, 255).astype(np.uint8)
 
-    def calculate_raw_diff_mask(self, reference_bgr, current_normalized, side, return_details=False):
+    def calculate_raw_diff_mask(self, reference_bgr, current_normalized, side, return_details=False, return_unfiltered_thresh=False):
         """
         Berechnet das rohe binäre Differenzbild (thresh_raw) 
         OHNE Abzug von Diff-Gesamt (inkl. Color-Hack und optionalem Farb-Bonus).
-        
-        Wenn return_details=True (nur für Labor-Ansicht 4), werden zusätzlich das 
-        weiche raw_diff Bild und die Farb-Matrizen zurückgegeben.
         """
-        # NEUE FARBERKENNUNG
         diff_bgr = cv2.absdiff(reference_bgr, current_normalized)
-        # ---> DER COLOR-HACK: Wir nehmen einfach den maximalen Ausschlag aus B, G oder R <---
         diff_gray = np.max(diff_bgr, axis=2)
 
         color_dist = None
         color_multiplier = None
+        thresh_unfiltered = None
 
-        # =========================================================================
-        # ---> Der smoothe Farb-Bonus (NORMALIZED RGB / CHROMINANCE) <---
-        # =========================================================================
         if self.farb_bonus_aktiv:
+            # ---> NEU (Ansatz 2): Ungedämpftes Diff VOR dem Farb-Bonus sichern <---
+            if return_unfiltered_thresh:
+                _, thresh_unfiltered = cv2.threshold(diff_gray, self.hit_tolerance, 255, cv2.THRESH_BINARY)
+
             farb_bonus_limit = self.farb_bonus_limit
             farb_bonus_kurve = self.farb_bonus_kurve
 
@@ -174,21 +171,17 @@ class TargetDetector:
             g_tgt = self.config.getint(bg_sec, 'rgb_g')
             b_tgt = self.config.getint(bg_sec, 'rgb_b')
 
-            # 1. Ziel-Farbe normalisieren
             sum_tgt = float(r_tgt + g_tgt + b_tgt)
             if sum_tgt == 0: sum_tgt = 1.0
             target_norm = np.array([b_tgt/sum_tgt, g_tgt/sum_tgt, r_tgt/sum_tgt], dtype=np.float32)
 
-            # 2. Live-Bild normalisieren
             live_float = current_normalized.astype(np.float32)
             live_sum = np.sum(live_float, axis=2, keepdims=True)
             live_sum[live_sum == 0] = 1.0
             live_norm = live_float / live_sum
 
-            # 3. Distanz berechnen (Faktor 1000 für schöne Werte)
             color_dist = np.linalg.norm(live_norm - target_norm, axis=2) * 1000.0
 
-            # ---> ELA-konforme Multiplikator-Logik mit Rausch-Plateau <---
             multiplier = 1.0 - (color_dist / farb_bonus_limit)
             multiplier = np.clip(multiplier * 1.15, 0.0, 1.0)
 
@@ -196,18 +189,19 @@ class TargetDetector:
                 multiplier = multiplier ** farb_bonus_kurve
 
             color_multiplier = multiplier 
-
-            # Diff-Werte bestrafen (abdunkeln)
             diff_gray = np.clip(diff_gray.astype(np.float32) * multiplier, 0, 255).astype(np.uint8)
 
         _, thresh_raw = cv2.threshold(diff_gray, self.hit_tolerance, 255, cv2.THRESH_BINARY)
-        
-        # ---> SEIDEN-MUSTER: Erweiterter Output für das Labor <---
+
         if return_details:
             return thresh_raw, diff_gray, color_dist, color_multiplier
-            
-        return thresh_raw
 
+        if return_unfiltered_thresh:
+            return thresh_raw, (thresh_unfiltered if thresh_unfiltered is not None else thresh_raw)
+
+        return thresh_raw
+        
+        
     # =========================================================================
     # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
     # =========================================================================
@@ -935,53 +929,53 @@ class TargetDetector:
             )
         # =========================================================================
 
-        # SCHRITT 2: Rohes Diff-Bild des (ggf. verschobenen) Bildes erzeugen
-        # (Nutzt dieselbe gemeinsame Methode, um perfekt sauber zu arbeiten!)
-        thresh_raw = self.calculate_raw_diff_mask(reference_bgr, current_normalized, side)
+        # SCHRITT 2: Rohes Diff-Bild (mit und ohne Farb-Bonus) erzeugen
+        thresh_raw, thresh_raw_unfiltered = self.calculate_raw_diff_mask(
+            reference_bgr, current_normalized, side, return_unfiltered_thresh=True
+        )
 
-        # Ab hier läuft deine gewohnte Masken-Verarbeitung weiter:
+        # Masken-Verarbeitung: Historie abziehen
         if state.cumulative_mask is not None:
             if thresh_raw.shape != state.cumulative_mask.shape:
                 self.log(side, "⚠️ Maskengröße inkompatibel (Crop)! Setze Maske zurück.", True)
                 state.cumulative_mask = np.zeros_like(thresh_raw)
 
-                
-            # =========================================================================
-            # ---> DER FIX: Schutz gegen tanzende Löcher (Kamerawackler) & JPG-Artefakte
-            # =========================================================================
-            # 1. Alte Masken (oft JPGs aus der 480p-Zeit) absolut sauber auf Schwarz/Weiß zwingen
             _, pure_mask = cv2.threshold(state.cumulative_mask, 127, 255, cv2.THRESH_BINARY)
-            # 2. Den "Schutzrand": Maske aufblähen, um Kameraverschiebungen abzufangen
-            # VORERST AUSKOMMENTIERT: Idee für später, vor dem Derby kein Risiko!
-            # kernel_wobble = np.ones((5, 5), np.uint8)
-            # safe_mask = cv2.dilate(pure_mask, kernel_wobble, iterations=1)
-            safe_mask = pure_mask # <--- Wir nutzen einfach direkt die desinfizierte Maske!
+            safe_mask = pure_mask
 
-            # Jetzt stanzen wir mit der massiven, abgedichteten Maske!
             thresh_new = cv2.subtract(thresh_raw, safe_mask)
-            # Zerstört alle restlichen grauen Schlieren
             _, thresh_new = cv2.threshold(thresh_new, 127, 255, cv2.THRESH_BINARY)
+
+            # ---> NEU: Historie auch von der ungedämpften Maske abziehen <---
+            thresh_new_unfiltered = cv2.subtract(thresh_raw_unfiltered, safe_mask)
+            _, thresh_new_unfiltered = cv2.threshold(thresh_new_unfiltered, 127, 255, cv2.THRESH_BINARY)
         else:
             thresh_new = thresh_raw.copy()
+            thresh_new_unfiltered = thresh_raw_unfiltered.copy()
             state.cumulative_mask = np.zeros_like(thresh_raw)
 
-        # 2. DANN den Morph-Filter auf die rohen NEUEN Fragmente anwenden!
+        # Morph-Filter auf die neuen Fragmente anwenden
         k_size = self.morph_kernel_size
         if k_size > 0:
             kernel = np.ones((k_size, k_size), np.uint8)
             thresh_new = cv2.morphologyEx(thresh_new, cv2.MORPH_CLOSE, kernel)
 
-        # ---> DEIN GENIALER STREICH: Ab hier wird thresh_raw zum kompletten "Diff-Gesamt" <---
-        # Enthält garantiert alle historischen Pixel (inkl. alter Morph-Brücken) + den neuen gemorphten Riss!
         thresh_raw = cv2.bitwise_or(state.cumulative_mask, thresh_new)
 
-        changed_pixels = cv2.countNonZero(thresh_new)
+        # ---> NEU (Ansatz 2): Sanity-Check auf dem UNGEDÄMPFTEN Bild <---
         total_pixels = thresh_new.shape[0] * thresh_new.shape[1]
+        changed_pixels = cv2.countNonZero(thresh_new)
         change_percent = (changed_pixels / total_pixels) * 100
-        
-        if change_percent > self.max_image_change_percent:
-            # ---> NEU: 3 Nachkommastellen <---
-            self.log(side, f"⚠️ SANITY CHECK FEHLGESCHLAGEN: Neuer Zuwachs zu {change_percent:.3f}%")
+
+        unfiltered_changed_pixels = cv2.countNonZero(thresh_new_unfiltered)
+        unfiltered_change_percent = (unfiltered_changed_pixels / total_pixels) * 100
+
+        if unfiltered_change_percent > self.max_image_change_percent:
+            self.log(
+                side,
+                f"⚠️ SANITY CHECK FEHLGESCHLAGEN (Ungedämpft): Zuwachs {unfiltered_change_percent:.3f}% "
+                f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%)"
+            )
             self.log(side, "-> Ignoriere Frame.")
             return False
             
@@ -1733,8 +1727,16 @@ class TargetDetector:
             return False
 
     def check_background_and_evaluate(self, frame, state):
+        # ---> NEU (Ansatz 1): Einfarbige Signalverlust-Bilder (Grau/Blau/Schwarz) sofort abblocken <---
+        signal_lost, contrast = state.is_signal_lost(frame)
+        if signal_lost:
+            self.log(state.side, f"⚠️ Signalverlust / Einfarbiges Bild (Kontrast-StdDev: {contrast:.1f} < {state.min_contrast_stddev:.1f}) -> Ignoriere Frame.")
+            if state.target_present:
+                state.target_present = False
+            return False
+
         bg_visible, bg_percent = state.is_background_visible(frame)
-        
+                
         # ---> IMMER LOGGEN WAS DIE FARBANALYSE SIEHT <---
         status_str = "WAND (Scheibe weg)" if bg_visible else "SCHEIBE (Aktiv)"
         self.log(state.side, f"🔎 Hintergrund-Check: {bg_percent:.1f}% Wandfarbe -> {status_str} (Limit: {state.min_area}%)")

@@ -317,6 +317,14 @@ class TargetTracker:
         # ---> DER NEUE, STILLE & BEWEGUNGS-SICHERE STARTUP-CHECK <---
         # =====================================================================
         if not state.is_initialized:
+            signal_lost, contrast = state.is_signal_lost(frame)
+            if signal_lost:
+                if not getattr(state, '_is_signal_lost_logged', False):
+                    self.log(state.side, f"STARTUP-CHECK: Warte auf Signal (Kontrast-StdDev: {contrast:.1f} < {state.min_contrast_stddev:.1f}).")
+                    state._is_signal_lost_logged = True
+                return
+            state._is_signal_lost_logged = False
+                
             bg_visible, bg_percent = state.is_background_visible(frame)
             
             if bg_visible:

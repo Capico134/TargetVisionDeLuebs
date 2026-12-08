@@ -644,12 +644,12 @@ export_pfad = savegames/wmshot_export
                 needs_reload = True
 
 
-        if config.has_option('Erkennung', 'farb_bonus_aktiv'):
-            # Prüfen, ob der Farbbonus aktuell aktiv ist (yes/true/1)
-            if config.getboolean('Erkennung', 'farb_bonus_aktiv', fallback=True):
-                print("🔧 Führe Auto-Patch aus: Setze 'farb_bonus_aktiv' auf 'no'...")
-                self.update_ini_value('Erkennung', 'farb_bonus_aktiv', 'no')
-                needs_reload = True
+        #if config.has_option('Erkennung', 'farb_bonus_aktiv'):
+        #    # Prüfen, ob der Farbbonus aktuell aktiv ist (yes/true/1)
+        #    if config.getboolean('Erkennung', 'farb_bonus_aktiv', fallback=True):
+        #        print("🔧 Führe Auto-Patch aus: Setze 'farb_bonus_aktiv' auf 'no'...")
+        #        self.update_ini_value('Erkennung', 'farb_bonus_aktiv', 'no')
+        #        needs_reload = True
 
         # --- AUTO-PATCH: Live-Stream Parameter ---
         if not config.has_option('Anzeige', 'live_stream'):

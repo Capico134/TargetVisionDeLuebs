@@ -78,7 +78,10 @@ class CameraState:
         self.motion_tolerance = config.getint('Erkennung', 'motion_tolerance', fallback=25)
         self.stillness_frames = config.getint('Timing', 'stillness_frames')
         
+        self.min_contrast_stddev = config.getfloat('Erkennung', 'min_contrast_stddev', fallback=5.0)
+        
         bg_sec = 'Hintergrund_Links' if self.side == 'left' else 'Hintergrund_Rechts'
+
         r = config.getint(bg_sec, 'rgb_r')
         g = config.getint(bg_sec, 'rgb_g')
         b = config.getint(bg_sec, 'rgb_b')
@@ -106,6 +109,27 @@ class CameraState:
     #            motion_detected = True
     #    self.prev_gray = gray
     #    return motion_detected
+
+    def is_signal_lost(self, frame):
+        """
+        Prüft im inneren Kernbereich (mittlere 60%), ob ein einfarbiges
+        Standbild / Signalverlust (Grau, Blau, Schwarz) anliegt.
+        """
+        if frame is None or frame.size == 0:
+            return True, 0.0
+
+        h, w = frame.shape[:2]
+        y1, y2 = int(h * 0.2), int(h * 0.8)
+        x1, x2 = int(w * 0.2), int(w * 0.8)
+        core = frame[y1:y2, x1:x2]
+        if core.size == 0:
+            core = frame
+
+        gray = cv2.cvtColor(core, cv2.COLOR_BGR2GRAY)
+        _, stddev = cv2.meanStdDev(gray)
+        contrast = float(stddev[0][0])
+
+        return (contrast < self.min_contrast_stddev), contrast
 
     def check_motion(self, frame):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

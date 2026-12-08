@@ -66,6 +66,9 @@ class AsyncCamera:
                 self.win_offsets = tuple(int(m_crop.group(i)) for i in range(1, 5))
                 raw_source = raw_source[:m_crop.start()].strip()
 
+        # ---> NEU: Freigelegte Anführungszeichen (z.B. nach "Als Pfad kopieren" + |Crop) entfernen <---
+        raw_source = raw_source.strip().strip('\'"').strip()
+
         # Quell-Typ bestimmen (WINDOW:, WIN32:, USB-Index oder Datei/Stream)
         upper_src = raw_source.upper()
         if upper_src.startswith("WINDOW:"):
