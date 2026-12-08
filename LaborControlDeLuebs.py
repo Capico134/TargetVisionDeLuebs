@@ -121,7 +121,7 @@ class LaborNavigationController:
 
         if getattr(self.app, 'color_picker_active', False):
             self.app.pick_color_from_event(event)
-            self.app.toggle_color_picker() 
+            #self.app.toggle_color_picker() #ABGESCHALTET, WEIL MAN SONST BEIM FENSTER NICHT MEHR PICKEN KÖNNTE.
             return
 
         self.app.drag_start_x = event.x_root
@@ -461,26 +461,76 @@ class LaborToolController:
             self.app.lbl_image.config(image=self.app.tk_image)
  
     def toggle_color_picker(self):
-        """Schaltet den Modus um und ändert das Aussehen des Buttons/Mauszeigers"""
-        self.app.color_picker_active = not getattr(self.app, 'color_picker_active', False)
-        if self.app.color_picker_active:
-            self.app.btn_pick_color.config(bg="#e74c3c", text="🔴 Klick ins Bild...")
-            self.app.lbl_image.config(cursor="crosshair")
-        else:
-            self.app.btn_pick_color.config(bg="#f39c12", text="🎨 Wandfarbe picken")
-            self.app.lbl_image.config(cursor="")
+        """Öffnet oder schließt das nicht-modale Farbauswahl-Fenster inkl. Dauer-Pipette."""
+        if getattr(self.app, 'color_picker_active', False):
+            # Falls Fenster offen ist -> sauber schließen (bricht ab & räumt auf)
+            win = getattr(self.app, '_color_picker_win', None)
+            if win and win.winfo_exists():
+                win.cancel()
+            else:
+                self._deactivate_color_picker()
+            return
+
+        # Aktuelle Wandfarbe aus der RAM-Config lesen
+        r, g, b = 0, 0, 0
+        side = getattr(self.app, 'current_side', self.app.active_camera_var.get())
+        side_str = "Hintergrund_Links" if side == 'left' else "Hintergrund_Rechts"
+        if getattr(self.app, 'package_data', None) and self.app.package_data.get('config'):
+            cfg = self.app.package_data['config']
+            r = cfg.getint(side_str, 'rgb_r', fallback=0)
+            g = cfg.getint(side_str, 'rgb_g', fallback=0)
+            b = cfg.getint(side_str, 'rgb_b', fallback=0)
+
+        self.app.color_picker_active = True
+        self.app.btn_pick_color.config(bg="#e74c3c", text="🔴 Pipette aktiv...")
+        self.app.lbl_image.config(cursor="crosshair")
+
+        self.app._color_picker_win = ColorPickerWindow(
+            parent=self.app.root,
+            initial_rgb=(r, g, b),
+            side_label=side_str,
+            on_change=self._apply_picked_rgb,
+            on_close=self._deactivate_color_picker
+        )
+
+    def _deactivate_color_picker(self):
+        """Setzt Button, Cursor und Status sauber zurück."""
+        self.app.color_picker_active = False
+        self.app._color_picker_win = None
+        self.app.btn_pick_color.config(bg="#8e44ad", text="⚙️ Werkzeuge")
+        self.app.lbl_image.config(cursor="")
+
+    def _apply_picked_rgb(self, r_val, g_val, b_val, log_prefix="🎨 WANDFARBE"):
+        """Schreibt RGB-Werte in die RAM-Config und aktualisiert das Labor-Bild."""
+        if getattr(self.app, 'package_data', None) and self.app.package_data.get('config'):
+            config_ram = self.app.package_data['config']
+            side = getattr(self.app, 'current_side', self.app.active_camera_var.get())
+            side_str = "Hintergrund_Links" if side == 'left' else "Hintergrund_Rechts"
+
+            if not config_ram.has_section(side_str):
+                config_ram.add_section(side_str)
+
+            config_ram.set(side_str, 'rgb_r', str(int(r_val)))
+            config_ram.set(side_str, 'rgb_g', str(int(g_val)))
+            config_ram.set(side_str, 'rgb_b', str(int(b_val)))
+
+            if log_prefix:
+                self.app.print_log("SYSTEM", f"{log_prefix} ({side_str}): RGB({int(r_val)}, {int(g_val)}, {int(b_val)})")
+            self.app.on_param_change(force=True)
 
     def pick_color_from_event(self, event):
-        """Holt den Farbwert unter der Maus und schreibt ihn in die Config"""
+        """Holt den Farbwert unter der Maus und übergibt ihn an das offene ColorPicker-Fenster."""
         if getattr(self.app, 'base_combined_img', None) is None or not hasattr(self.app, 'current_scale'):
             return
-            
+
         x, y = event.x, event.y
         img_h, img_w = self.app.base_combined_img.shape[:2]
-        if x < 0 or y < 0 or x >= img_w or y >= img_h: return
+        if x < 0 or y < 0 or x >= img_w or y >= img_h:
+            return
+
         abs_x = x + getattr(self.app, 'last_vp_x', 0)
         abs_y = y + getattr(self.app, 'last_vp_y', 0)
-        
+
         is_left = (abs_x < self.app.current_img_w)
         raw_x = abs_x if is_left else (abs_x - self.app.current_img_w)
         real_x = int(raw_x / self.app.current_scale)
@@ -491,22 +541,13 @@ class LaborToolController:
             orig_h, orig_w = ctx.live_img.shape[:2]
             real_x = max(0, min(real_x, orig_w - 1))
             real_y = max(0, min(real_y, orig_h - 1))
-            
-            b_val, g_val, r_val = ctx.live_img[real_y, real_x]
-            
-            if getattr(self.app, 'package_data', None) and self.app.package_data.get('config'):
-                config_ram = self.app.package_data['config']
-                side_str = "Hintergrund_Links" if self.app.current_side == 'left' else "Hintergrund_Rechts"
-                
-                if not config_ram.has_section(side_str):
-                    config_ram.add_section(side_str)
-                
-                config_ram.set(side_str, 'rgb_r', str(r_val))
-                config_ram.set(side_str, 'rgb_g', str(g_val))
-                config_ram.set(side_str, 'rgb_b', str(b_val))
-                
-                self.app.print_log("SYSTEM", f"🎨 WANDFARBE GEUPDATET ({side_str}): RGB({r_val}, {g_val}, {b_val}) gepickt an Position X:{real_x}, Y:{real_y}")
-                self.app.on_param_change(force=True)
+
+            b_val, g_val, r_val = [int(v) for v in ctx.live_img[real_y, real_x]]
+            win = getattr(self.app, '_color_picker_win', None)
+            if win and win.winfo_exists():
+                win.set_rgb(r_val, g_val, b_val, trigger_live=True)
+            else:
+                self._apply_picked_rgb(r_val, g_val, b_val, log_prefix=f"🎨 WANDFARBE GEPICKT (X:{real_x}, Y:{real_y})")
 
     def identify_shot_at_click(self, x, y, jump_to_frame=False):
         """Sucht den Treffer unter der Maus und blendet die Frame-Info ein"""
@@ -608,3 +649,155 @@ class LaborToolController:
                 self.app.root.after_cancel(self.app._var_timer)
                 self.app._var_timer = None
             self.app.renderer.update_image_display(full_rebuild=False)            
+            
+            
+class ColorPickerWindow(tk.Toplevel):
+    """Nicht-modales Farbauswahl-Fenster mit Live-Vorschau und Dauer-Pipette."""
+    def __init__(self, parent, initial_rgb, side_label, on_change, on_close):
+        super().__init__(parent)
+        self.title(f"Wandfarbe wählen – {side_label}")
+        self.attributes("-topmost", True)
+        self.resizable(False, False)
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+
+        self.initial_rgb = tuple(int(v) for v in initial_rgb)
+        self.on_change = on_change
+        self.on_close = on_close
+        self._debounce_job = None
+        self._updating_ui = False
+
+        self.r_var = tk.IntVar(value=self.initial_rgb[0])
+        self.g_var = tk.IntVar(value=self.initial_rgb[1])
+        self.b_var = tk.IntVar(value=self.initial_rgb[2])
+        self.live_var = tk.BooleanVar(value=True)
+
+        # Hinweis
+        tk.Label(
+            self,
+            text="💡 Klicke beliebig oft ins Bild (Pipette) oder justiere per Regler:",
+            font=("Arial", 9),
+            fg="#555555"
+        ).pack(padx=12, pady=(10, 6), anchor="w")
+
+        # Vorher / Nachher Vorschau
+        preview_frame = tk.Frame(self)
+        preview_frame.pack(fill="x", padx=12, pady=(0, 8))
+
+        old_hex = self._rgb_to_hex(*self.initial_rgb)
+        tk.Label(preview_frame, text="Alt:", font=("Arial", 9)).pack(side="left")
+        self.lbl_old = tk.Label(preview_frame, bg=old_hex, width=10, height=2, relief="solid", bd=1)
+        self.lbl_old.pack(side="left", padx=(4, 14))
+
+        tk.Label(preview_frame, text="Neu:", font=("Arial", 9, "bold")).pack(side="left")
+        self.lbl_new = tk.Label(preview_frame, bg=old_hex, width=10, height=2, relief="solid", bd=1)
+        self.lbl_new.pack(side="left", padx=(4, 10))
+
+        self.lbl_hex = tk.Label(preview_frame, text=old_hex.upper(), font=("Consolas", 10, "bold"))
+        self.lbl_hex.pack(side="left")
+
+        # RGB-Regler + Spinboxen
+        sliders_frame = tk.Frame(self)
+        sliders_frame.pack(fill="x", padx=12, pady=4)
+
+        for row, (label, var, color) in enumerate([
+            ("Rot (R):", self.r_var, "#c0392b"),
+            ("Grün (G):", self.g_var, "#27ae60"),
+            ("Blau (B):", self.b_var, "#2980b9"),
+        ]):
+            tk.Label(sliders_frame, text=label, fg=color, font=("Arial", 9, "bold"), width=8, anchor="w").grid(row=row, column=0, pady=3)
+            scale = tk.Scale(
+                sliders_frame, from_=0, to=255, orient="horizontal",
+                variable=var, showvalue=False, length=200,
+                command=lambda _v: self._on_ui_changed()
+            )
+            scale.grid(row=row, column=1, padx=6, pady=3)
+
+            spin = ttk.Spinbox(
+                sliders_frame, from_=0, to=255, textvariable=var, width=5,
+                command=self._on_ui_changed
+            )
+            spin.grid(row=row, column=2, pady=3)
+            spin.bind("<Return>", lambda _e: self._on_ui_changed())
+            spin.bind("<FocusOut>", lambda _e: self._on_ui_changed())
+
+        # Live-Vorschau Checkbox
+        tk.Checkbutton(
+            self, text="Live-Vorschau im Labor-Bild", variable=self.live_var
+        ).pack(padx=12, pady=(4, 8), anchor="w")
+
+        # Buttons
+        btn_frame = tk.Frame(self)
+        btn_frame.pack(fill="x", padx=12, pady=(0, 12))
+
+        tk.Button(
+            btn_frame, text="✅ Übernehmen", command=self.confirm,
+            bg="#2ecc71", fg="white", font=("Arial", 10, "bold"), width=14
+        ).pack(side="left", padx=(0, 8))
+
+        tk.Button(
+            btn_frame, text="Abbrechen", command=self.cancel,
+            font=("Arial", 10), width=12
+        ).pack(side="right")
+
+        self.bind("<Escape>", lambda _e: self.cancel())
+
+    @staticmethod
+    def _rgb_to_hex(r, g, b):
+        return f"#{max(0, min(255, int(r))):02x}{max(0, min(255, int(g))):02x}{max(0, min(255, int(b))):02x}"
+
+    def _get_current_rgb(self):
+        try:
+            r = max(0, min(255, int(self.r_var.get())))
+            g = max(0, min(255, int(self.g_var.get())))
+            b = max(0, min(255, int(self.b_var.get())))
+            return r, g, b
+        except (tk.TclError, ValueError):
+            return self.initial_rgb
+
+    def set_rgb(self, r, g, b, trigger_live=True):
+        """Wird von der Pipette aufgerufen, um das Fenster sofort auf den geklickten Pixel zu setzen."""
+        self._updating_ui = True
+        self.r_var.set(int(r))
+        self.g_var.set(int(g))
+        self.b_var.set(int(b))
+        self._updating_ui = False
+        self._refresh_preview()
+        if trigger_live and self.live_var.get():
+            self.on_change(r, g, b, log_prefix="🎨 WANDFARBE GEPICKT")
+
+    def _refresh_preview(self):
+        r, g, b = self._get_current_rgb()
+        hex_col = self._rgb_to_hex(r, g, b)
+        self.lbl_new.config(bg=hex_col)
+        self.lbl_hex.config(text=hex_col.upper())
+
+    def _on_ui_changed(self):
+        if self._updating_ui:
+            return
+        self._refresh_preview()
+        if not self.live_var.get():
+            return
+        if self._debounce_job is not None:
+            self.after_cancel(self._debounce_job)
+        self._debounce_job = self.after(80, self._push_live_update)
+
+    def _push_live_update(self):
+        self._debounce_job = None
+        r, g, b = self._get_current_rgb()
+        self.on_change(r, g, b, log_prefix=None)
+
+    def confirm(self):
+        if self._debounce_job is not None:
+            self.after_cancel(self._debounce_job)
+        r, g, b = self._get_current_rgb()
+        self.on_change(r, g, b, log_prefix="✅ WANDFARBE ÜBERNOMMEN")
+        self.on_close()
+        self.destroy()
+
+    def cancel(self):
+        if self._debounce_job is not None:
+            self.after_cancel(self._debounce_job)
+        if self._get_current_rgb() != self.initial_rgb:
+            self.on_change(*self.initial_rgb, log_prefix="↩️ WANDFARBE ZURÜCKGESETZT")
+        self.on_close()
+        self.destroy()            

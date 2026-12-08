@@ -250,16 +250,16 @@ class LaborUIBuilder:
         tool_menu = tk.Menu(self.app.btn_tools, tearoff=0, font=("Arial", 10))
         self.app.btn_tools.config(menu=tool_menu)
         
-        # Monkey-Patch für den Farbe-Picken-Button, damit er das Menü rot färbt!
-        def new_toggle_color():
-            self.app.color_picker_active = not getattr(self.app, 'color_picker_active', False)
-            if self.app.color_picker_active:
-                self.app.btn_tools.config(bg="#e74c3c", text="🔴 Klick ins Bild...")
-                self.app.lbl_image.config(cursor="crosshair")
-            else:
-                self.app.btn_tools.config(bg="#8e44ad", text="⚙️ Werkzeuge")
-                self.app.lbl_image.config(cursor="")
-        self.app.toggle_color_picker = new_toggle_color
+        ## Monkey-Patch für den Farbe-Picken-Button, damit er das Menü rot färbt!
+        #def new_toggle_color():
+        #    self.app.color_picker_active = not getattr(self.app, 'color_picker_active', False)
+        #    if self.app.color_picker_active:
+        #        self.app.btn_tools.config(bg="#e74c3c", text="🔴 Klick ins Bild...")
+        #        self.app.lbl_image.config(cursor="crosshair")
+        #    else:
+        #        self.app.btn_tools.config(bg="#8e44ad", text="⚙️ Werkzeuge")
+        #        self.app.lbl_image.config(cursor="")
+        #self.app.toggle_color_picker = new_toggle_color
         self.app.btn_pick_color = self.app.btn_tools  # Dummy Zuweisung gegen Crashes
         
         tool_menu.add_command(label="🎨 Farbe picken", command=self.app.toggle_color_picker)
@@ -595,8 +595,8 @@ class LaborUIBuilder:
         self.make_slider(param_frame, "abriss_min_hebel (px):", self.app.abriss_min_hebel_var, 0.0, 10.0, 0.5, key="abriss_min_hebel") 
         self.make_slider(param_frame, "min_score_valid (Discard):", self.app.min_score_valid_var, 10.0, 150.0, 1.0, key="min_score_valid")
         tk.Label(param_frame, text="--- Anti-Doppelzählung ---", fg="#3498db").pack(pady=(10, 5))
-        self.make_slider(param_frame, "clipping_factor_history:", self.app.clipping_factor_history_var, 0.05, 0.5, 0.01, key="clipping_factor_history")
-        self.make_slider(param_frame, "clipping_factor_current:", self.app.clipping_factor_current_var, 0.5, 1.5, 0.01, key="clipping_factor_current")
+        self.make_slider(param_frame, "clipping_factor_history:", self.app.clipping_factor_history_var, 0.05, 1.5, 0.01, key="clipping_factor_history")
+        self.make_slider(param_frame, "clipping_factor_current:", self.app.clipping_factor_current_var, 0.5, 2.0, 0.01, key="clipping_factor_current")
         self.make_slider(param_frame, "max_treffer_je_frame:", self.app.max_treffer_je_frame_var, 0, 10, key="max_treffer_je_frame")
         tk.Label(param_frame, text="--- Anti-Weiß Filter (Farb-Bonus) ---", fg="#3498db").pack(pady=(10, 5))
         

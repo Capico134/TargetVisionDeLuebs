@@ -978,7 +978,10 @@ class LaborApp:
             self.log_text.see(tk.END) # <--- Am Ende 1x sauber nach unten scrollen!
             
             self.root.config(cursor="")
-            self.lbl_image.config(cursor="")
+            
+            #self.lbl_image.config(cursor="")
+            self.lbl_image.config(cursor="crosshair" if getattr(self, 'color_picker_active', False) else "") #JETZT CROSSHAIR BEIM FARBE_PICKEN DAUERHAFT
+            
             if hasattr(self, 'img_container'):
                 self.img_container.config(cursor="")
             if hasattr(self, 'entry_shot_jump'):
