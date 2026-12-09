@@ -63,7 +63,7 @@
     "name": "Laufende Scheibe 50m (DSB/ISSF)",
     "dsb_disziplin": "0530",
     "kaliber_mm": 5.6,
-    "spiegel_durchmesser_mm": 366.0,
+    "spiegel_durchmesser_mm": 264.0,
     "linienstaerke_mm": 0.5,
     "ringe_durchmesser_mm": {
       "10": 60.0,

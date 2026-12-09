@@ -489,6 +489,7 @@ class LaborRenderer:
         
         if getattr(self.app, 'calib_mode_active', False) and hasattr(self.app, 'calib_points'):
             for pt in self.app.calib_points:
+                if pt is None: continue
                 scaled_x = round(pt[0] * self.app.current_scale)
                 scaled_y = round(pt[1] * self.app.current_scale)
                 final_x = scaled_x + getattr(self.app, 'pad_x', 0) - vp_x
@@ -512,6 +513,7 @@ class LaborRenderer:
             ref_cy = fb_cy if fb_cy is not None else lens_cy
 
             for i, pt in enumerate(self.app.calib_points):
+                if pt is None: continue
                 scaled_x = round(pt[0] * self.app.current_scale)
                 scaled_y = round(pt[1] * self.app.current_scale)
                 final_y = scaled_y + getattr(self.app, 'pad_y', 0) - vp_y

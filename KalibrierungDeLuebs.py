@@ -116,6 +116,7 @@ class Kalibrator:
         self.app.calib_mode_active = True
         self.app.calib_points = []
         self.app.show_context_actions([
+          {"text": "⏭️ Punkt überspringen", "bg": "#3498db", "fg": "white", "command": self.skip_calibration_point},
           {"text": "↩️ Klick zurück", "bg": "#f39c12", "fg": "black", "command": self.undo_calibration_click},
           {"text": "🔴 Kalibrierung abbrechen", "bg": "#e74c3c", "fg": "white", "command": self.cancel_calibration},
         ])
@@ -142,7 +143,19 @@ class Kalibrator:
         self.app.print_log("KALIB", "----------------------------------------------------------------------\n", show_gui=True)
             
         self.update_calibration_instruction()
+    
+    def skip_calibration_point(self, event=None):
+        """Überspringt den aktuellen Kalibrierungspunkt (speichert None als Platzhalter)."""
+        if not getattr(self.app, 'calib_mode_active', False):
+            return
+            
+        self.app.calib_points.append(None)
+        schritt = len(self.app.calib_points)
+        self.app.print_log("KALIB", f"⏭️ Punkt {schritt}/20 übersprungen (nicht im Bild).", show_gui=True)
         
+        self.app.renderer.update_image_display()
+        self.update_calibration_instruction()
+    
     def undo_calibration_click(self, event=None):
         """Macht den letzten Klick im Assistenten rückgängig."""
         if not getattr(self.app, 'calib_mode_active', False) or not self.app.calib_points:
@@ -193,7 +206,18 @@ class Kalibrator:
             self.app.print_log("KALIBRIERUNG", steps[len(self.app.calib_points)], show_gui=True)
             self.app.lbl_coords.config(text=f"Aktion: {steps[len(self.app.calib_points)]}")
         else:
-            self.finish_calibration()
+            valid_count = sum(1 for p in self.app.calib_points if p is not None)
+            ok = messagebox.askyesno(
+                "Kalibrierung abschließen",
+                f"Alle 20 Schritte erfasst ({valid_count} gesetzte Punkte).\n\n"
+                "Bist du mit allen Punkten zufrieden und möchtest die Werkbank öffnen?\n\n"
+                "• [Ja] = Weiter zur Werkbank\n"
+                "• [Nein] = Letzten Punkt rückgängig machen"
+            )
+            if ok:
+                self.finish_calibration()
+            else:
+                self.undo_calibration_click()
 
     def handle_calibration_click(self, event):
         """Sammelt die Klicks des Benutzers und löst ein Neuzeichnen aus."""
@@ -266,38 +290,54 @@ class Kalibrator:
             return
 
         pts = self.app.calib_points
+        valid_pts = [p for p in pts if p is not None]
+        if len(valid_pts) < 4:
+            messagebox.showwarning("Zu wenige Punkte", "Bitte setze mindestens 4 gültige Kalibrierungspunkte!")
+            self.app.calib_points = []
+            self.app.renderer.update_image_display()
+            return
+
         spiegel_l, spiegel_r, spiegel_o, spiegel_u = pts[0], pts[1], pts[2], pts[3]
         diag1_o, diag1_u, diag2_o, diag2_u = pts[4], pts[5], pts[6], pts[7]
         neun_l, neun_r, neun_o, neun_u = pts[8], pts[9], pts[10], pts[11]
         
-        # ---> GEÄNDERT: Dynamische Zuweisung für 16 vs 20 Punkte <---
+        # ---> Dynamische Zuweisung für 16 vs 20 Punkte <---
         if len(pts) == 20:
             sechs_l, sechs_r, sechs_o, sechs_u = pts[12], pts[13], pts[14], pts[15]
             aussen_l, aussen_r, aussen_o, aussen_u = pts[16], pts[17], pts[18], pts[19]
         else:
-            # Fallback für alte 16-Punkte JSONs (Wir tun so, als gäbe es keinen Klick)
             sechs_l, sechs_r, sechs_o, sechs_u = None, None, None, None
             aussen_l, aussen_r, aussen_o, aussen_u = pts[12], pts[13], pts[14], pts[15]
 
-        init_cx = (neun_l[0] + neun_r[0] + spiegel_l[0] + spiegel_r[0] + aussen_l[0] + aussen_r[0]) / 6.0
-        init_cy = (neun_o[1] + neun_u[1] + spiegel_o[1] + spiegel_u[1] + aussen_o[1] + aussen_u[1]) / 6.0
+        has_sechs = any(p is not None for p in (sechs_l, sechs_r, sechs_o, sechs_u))
+
+        # Startzentrum nur aus vollständigen symmetrischen Paaren schätzen (Fallback: alle gültigen Punkte)
+        x_pair_centers = [(p1[0] + p2[0]) / 2.0 for p1, p2 in [
+            (neun_l, neun_r), (spiegel_l, spiegel_r), (sechs_l, sechs_r), (aussen_l, aussen_r)
+        ] if p1 is not None and p2 is not None]
+        y_pair_centers = [(p1[1] + p2[1]) / 2.0 for p1, p2 in [
+            (neun_o, neun_u), (spiegel_o, spiegel_u), (sechs_o, sechs_u), (aussen_o, aussen_u)
+        ] if p1 is not None and p2 is not None]
+
+        init_cx = float(np.mean(x_pair_centers)) if x_pair_centers else float(np.mean([p[0] for p in valid_pts]))
+        init_cy = float(np.mean(y_pair_centers)) if y_pair_centers else float(np.mean([p[1] for p in valid_pts]))
         
-        # WAHRE physikalische Wertungsgrenzen (Außenkante der Linie = Radius + halbe Linienstärke)
-        r_9 = (neun_mm / 2.0) + halbe_linie
-        r_s = (spiegel_mm / 2.0) # Der Spiegel ist eine Hell/Dunkel-Kante ohne dicke Linie
-        r_a = (aussen_mm / 2.0) + halbe_linie
-        if sechs_l is not None:
-            r_6 = (sechs_mm / 2.0) + halbe_linie
-        
-        p_9_x = abs(neun_r[0] - neun_l[0]) / 2.0
-        p_s_x = abs(spiegel_r[0] - spiegel_l[0]) / 2.0
-        p_a_x = abs(aussen_r[0] - aussen_l[0]) / 2.0
-        p_9_y = abs(neun_u[1] - neun_o[1]) / 2.0
-        p_s_y = abs(spiegel_u[1] - spiegel_o[1]) / 2.0
-        p_a_y = abs(aussen_u[1] - aussen_o[1]) / 2.0
-        
-        y_data_x = np.array([p_9_x / r_9, p_s_x / r_s, p_a_x / r_a])
-        y_data_y = np.array([p_9_y / r_9, p_s_y / r_s, p_a_y / r_a])
+        ## WAHRE physikalische Wertungsgrenzen (Außenkante der Linie = Radius + halbe Linienstärke)
+        #r_9 = (neun_mm / 2.0) + halbe_linie
+        #r_s = (spiegel_mm / 2.0) # Der Spiegel ist eine Hell/Dunkel-Kante ohne dicke Linie
+        #r_a = (aussen_mm / 2.0) + halbe_linie
+        #if sechs_l is not None:
+        #    r_6 = (sechs_mm / 2.0) + halbe_linie
+        #
+        #p_9_x = abs(neun_r[0] - neun_l[0]) / 2.0
+        #p_s_x = abs(spiegel_r[0] - spiegel_l[0]) / 2.0
+        #p_a_x = abs(aussen_r[0] - aussen_l[0]) / 2.0
+        #p_9_y = abs(neun_u[1] - neun_o[1]) / 2.0
+        #p_s_y = abs(spiegel_u[1] - spiegel_o[1]) / 2.0
+        #p_a_y = abs(aussen_u[1] - aussen_o[1]) / 2.0
+        #
+        #y_data_x = np.array([p_9_x / r_9, p_s_x / r_s, p_a_x / r_a])
+        #y_data_y = np.array([p_9_y / r_9, p_s_y / r_s, p_a_y / r_a])
 
         side = self.app.active_camera_var.get()
         seite_str = "links" if side == 'left' else "rechts"
@@ -381,7 +421,7 @@ class Kalibrator:
                 if isinstance(tk_var, tk.IntVar):
                     tk_var.set(int(tk_var.get() + amount))
                 else:
-                    tk_var.set(round(tk_var.get() + amount, 8))
+                    tk_var.set(round(tk_var.get() + amount, 13))
                 recalculate()
                 
             tk.Button(row, text="◀", command=lambda: nudge(-step), font=("Arial", 8), padx=2, pady=0).pack(side=tk.LEFT)
@@ -456,17 +496,17 @@ class Kalibrator:
             log_lines.append(f"  Zentrum (X/Y) : {cx:.2f}{lock_str(lock_cx)} / {cy:.2f}{lock_str(lock_cy)}")
             log_lines.append(f"  px_pro_mm (X) : {px_mm_x:.4f}{lock_str(lock_px_x)}")
             log_lines.append(f"  px_pro_mm (Y) : {px_mm_y:.4f}{lock_str(lock_px_y)}")
-            log_lines.append(f"  Verzerrung r2 : {avg_korrektur:.6f}{lock_str(lock_korr)}")
-            log_lines.append(f"  Verzerrung r4 : {korr_r4:.8f}{lock_str(lock_r4)}")
+            log_lines.append(f"  Verzerrung r2 : {avg_korrektur:.4e}{lock_str(lock_korr)}")
+            log_lines.append(f"  Verzerrung r4 : {korr_r4:.4e}{lock_str(lock_r4)}")
             log_lines.append(f"  Linsen-Offset : X:{off_x}{lock_str(lock_off_x)} / Y:{off_y}{lock_str(lock_off_y)}\n")
             
             log_lines.append("BEST-FIT VALIDIERUNG (Theorie vs. Klick):")
             log_lines.append("(Minus = Klick war näher am Zentrum als berechnet)")
 
-            err_sum_9 = 0
-            err_sum_s = 0
-            err_sum_6 = 0
-            err_sum_a = 0
+            err_sum_9 = None
+            err_sum_6 = None
+            err_sum_a = None
+            spiegel_errs = []
 
             # Validierung: Rechnet komplett in der WAHREN PHYSIKALISCHEN EBENE (mm)
             def validate_target_point(pt, r_soll, index):
@@ -489,38 +529,46 @@ class Kalibrator:
                 return err_px, err_mm
 
             def add_validation(section_name, mm_real, r_soll_val, labels, points, start_index):
-                nonlocal err_sum_9, err_sum_s, err_sum_6, err_sum_a, log_lines
+                nonlocal err_sum_9, err_sum_6, err_sum_a, log_lines
                 log_lines.append(f"\n▶ {section_name} ({mm_real} mm):")
-                sum_err = 0
+                valid_errs = []
                 for idx, (lbl, pt) in enumerate(zip(labels, points)):
+                    if pt is None:
+                        log_lines.append(f"  {lbl:<12} -> ⏭️ übersprungen")
+                        continue
                     actual_index = start_index + idx
                     err_px, err_mm = validate_target_point(pt, r_soll_val, actual_index)
-                    sum_err += abs(err_mm)
+                    valid_errs.append(abs(err_mm))
                     log_lines.append(f"  {lbl:<12} -> Abweichung: {err_px:>+5.1f} px  |  {err_mm:>+6.2f} mm")
                 
-                avg = sum_err / len(points)
-                if section_name == "9er-Ring": err_sum_9 = avg
-                elif "Spiegel" in section_name: err_sum_s += avg * len(points) 
-                elif section_name == "6er-Ring": err_sum_6 = avg
-                elif section_name == "Außenring": err_sum_a = avg
+                if "Spiegel" in section_name:
+                    spiegel_errs.extend(valid_errs)
+                elif valid_errs:
+                    avg = sum(valid_errs) / len(valid_errs)
+                    if section_name == "9er-Ring": err_sum_9 = avg
+                    elif section_name == "6er-Ring": err_sum_6 = avg
+                    elif section_name == "Außenring": err_sum_a = avg
 
             add_validation("9er-Ring", neun_mm, r_9, ["Links", "Rechts", "Oben", "Unten"], [neun_l, neun_r, neun_o, neun_u], 8)
             add_validation("Spiegel (Achsen)", spiegel_mm, r_s, ["Links", "Rechts", "Oben", "Unten"], [spiegel_l, spiegel_r, spiegel_o, spiegel_u], 0)
             add_validation("Spiegel (Diag)", spiegel_mm, r_s, ["Links-Oben", "Rechts-Unten", "Rechts-Oben", "Links-Unten"], [diag1_o, diag1_u, diag2_o, diag2_u], 4)
-            err_sum_s = err_sum_s / 8.0 
+            err_sum_s = (sum(spiegel_errs) / len(spiegel_errs)) if spiegel_errs else None
             
-            if sechs_l is not None:
+            if has_sechs:
                 add_validation("6er-Ring", sechs_mm, r_6, ["Links", "Rechts", "Oben", "Unten"], [sechs_l, sechs_r, sechs_o, sechs_u], 12)
                 
             add_validation("Außenring", aussen_mm, r_a, ["Links", "Rechts", "Oben", "Unten"], [aussen_l, aussen_r, aussen_o, aussen_u], 16)
 
+            def fmt_err(val):
+                return f"± {val:.2f} mm" if val is not None else "— (übersprungen)"
+
             log_lines.append("\n" + "="*50)
             log_lines.append("Ø ABSOLUTE FEHLERABWEICHUNG:")
-            log_lines.append(f"  9er-Ring  : ± {err_sum_9:.2f} mm")
-            log_lines.append(f"  Spiegel   : ± {err_sum_s:.2f} mm")
-            if sechs_l is not None:
-                log_lines.append(f"  6er-Ring  : ± {err_sum_6:.2f} mm")
-            log_lines.append(f"  Außenring : ± {err_sum_a:.2f} mm")
+            log_lines.append(f"  9er-Ring  : {fmt_err(err_sum_9)}")
+            log_lines.append(f"  Spiegel   : {fmt_err(err_sum_s)}")
+            if has_sechs:
+                log_lines.append(f"  6er-Ring  : {fmt_err(err_sum_6)}")
+            log_lines.append(f"  Außenring : {fmt_err(err_sum_a)}")
             
             txt_log.config(state=tk.NORMAL)
             txt_log.delete(1.0, tk.END)
@@ -576,16 +624,19 @@ class Kalibrator:
                 float(var_off_y.get())
             ]
 
-            calib_targets = [
+            raw_targets = [
                 (neun_l, r_9, 8), (neun_r, r_9, 9), (neun_o, r_9, 10), (neun_u, r_9, 11),
                 (spiegel_l, r_s, 0), (spiegel_r, r_s, 1), (spiegel_o, r_s, 2), (spiegel_u, r_s, 3),
                 (diag1_o, r_s, 4), (diag1_u, r_s, 5), (diag2_o, r_s, 6), (diag2_u, r_s, 7),
+                (sechs_l, r_6, 12), (sechs_r, r_6, 13), (sechs_o, r_6, 14), (sechs_u, r_6, 15),
                 (aussen_l, r_a, 16), (aussen_r, r_a, 17), (aussen_o, r_a, 18), (aussen_u, r_a, 19)
             ]
-            if sechs_l is not None:
-                calib_targets.extend([
-                    (sechs_l, r_6, 12), (sechs_r, r_6, 13), (sechs_o, r_6, 14), (sechs_u, r_6, 15)
-                ])
+            calib_targets = [(pt, r_val, idx) for pt, r_val, idx in raw_targets if pt is not None]
+            
+            #if sechs_l is not None:
+            #    calib_targets.extend([
+            #        (sechs_l, r_6, 12), (sechs_r, r_6, 13), (sechs_o, r_6, 14), (sechs_u, r_6, 15)
+            #    ])
 
             def cost_function(p):
                 c_x, c_y, p_x, p_y, k2, k4, ox, oy = p
@@ -615,12 +666,18 @@ class Kalibrator:
                 total_loss += 0.0000005 * (ox**2 + oy**2)
                 return total_loss
 
-            # Erhöhte Suchgeschwindigkeit für r4
-            steps = [0.4, 0.4, 0.05, 0.05, 0.0001, 0.000001, 8.0, 8.0]
+            # Dynamische Skalierung an r_limit_mm (funktioniert für 10m, 25m, 50m & 100m identisch)
+            r_ref = max(10.0, float(r_limit_mm))
+            step_r2 = 0.05 / (r_ref ** 2)   # Start-Schritt ≈ 5 % Randverzerrung
+            step_r4 = 0.05 / (r_ref ** 4)   # Start-Schritt ≈ 5 % Randverzerrung
+            max_r2  = 2.0  / (r_ref ** 2)   # Physikalische Obergrenze
+            max_r4  = 2.0  / (r_ref ** 4)
+
+            steps = [0.4, 0.4, 0.05, 0.05, step_r2, step_r4, 8.0, 8.0]
             best_loss = cost_function(params)
             
             print("\n" + "="*50)
-            print(f"🚀 AUTO-FIT START | Init-Loss: {best_loss:.4f}")
+            print(f"🚀 AUTO-FIT START | Init-Loss: {best_loss:.4f} | r_ref={r_ref:.1f}mm")
             print("="*50)
 
             for cascade in range(7):
@@ -639,9 +696,9 @@ class Kalibrator:
                         for direction in (-1.0, 1.0):
                             cand_val = orig_val + direction * step
                             
-                            # Großzügigere Verzerrungs-Schranken
-                            if i == 4: cand_val = max(-0.01, min(0.01, cand_val))
-                            elif i == 5: cand_val = max(-0.0001, min(0.0001, cand_val))
+                            # Dynamische Verzerrungs-Schranken
+                            if i == 4: cand_val = max(-max_r2, min(max_r2, cand_val))
+                            elif i == 5: cand_val = max(-max_r4, min(max_r4, cand_val))
                             elif i in (6, 7): cand_val = max(-300.0, min(300.0, cand_val))
                             
                             params[i] = cand_val
@@ -659,8 +716,8 @@ class Kalibrator:
                         old_p = params[:]
                         if not locks[2]: params[2] += direction * steps[2] * 0.5
                         if not locks[3]: params[3] += direction * steps[3] * 0.5
-                        if not locks[4]: params[4] = max(-0.01, min(0.01, params[4] - direction * steps[4] * 0.8))
-                        if not locks[5]: params[5] = max(-0.0001, min(0.0001, params[5] + direction * steps[5] * 0.8))
+                        if not locks[4]: params[4] = max(-max_r2, min(max_r2, params[4] - direction * steps[4] * 0.8))
+                        if not locks[5]: params[5] = max(-max_r4, min(max_r4, params[5] + direction * steps[5] * 0.8))
                         
                         loss = cost_function(params)
                         if loss < best_loss - 1e-10:
@@ -669,7 +726,7 @@ class Kalibrator:
                         else:
                             params = old_p
 
-                print(f"🏁 Cascade {cascade+1}/7: Loss={best_loss:.4f} | px={params[2]:.4f} | r2={params[4]:.7f} | r4={params[5]:.9f}")
+                print(f"🏁 Cascade {cascade+1}/7: Loss={best_loss:.4f} | px={params[2]:.4f} | r2={params[4]:.4e} | r4={params[5]:.4e}")
                 steps = [s * 0.4 for s in steps]
 
             print("="*50 + "\n")
@@ -678,8 +735,8 @@ class Kalibrator:
             var_cy.set(round(params[1], 2))
             var_px_x.set(round(params[2], 4))
             var_px_y.set(round(params[3], 4))
-            var_korr.set(round(params[4], 7))
-            var_r4.set(round(params[5], 9))
+            var_korr.set(round(params[4], 10))
+            var_r4.set(round(params[5], 13))
             var_off_x.set(int(round(params[6])))
             var_off_y.set(int(round(params[7])))
             

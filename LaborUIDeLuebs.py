@@ -178,7 +178,7 @@ class LaborUIBuilder:
                 # Vergleich mit Toleranz für Floats, damit winzige Sensor-Abweichungen nicht ruckeln
                 val_current = tk_var.get()
                 val_orig = self.app.original_values[var_key]
-                is_changed = (val_current != val_orig) if not is_float else (abs(val_current - val_orig) > 1e-9)
+                is_changed = (val_current != val_orig) if not is_float else (abs(val_current - val_orig) > 1e-15)
                 
                 if is_changed:
                     lbl.config(fg="#e74c3c", font=("Segoe UI", 9, "bold"))
@@ -535,7 +535,7 @@ class LaborUIBuilder:
         self.make_slider(self.app.calib_outer_frame, "Pixel pro mm (Y):", self.app.calib_y_var, 1.0, 30.0, 0.001, key=None, tooltip_key="px_pro_mm")
         self.make_slider(self.app.calib_outer_frame, "Linsen-Offset X:", self.app.calib_lens_offset_x_var, -900, 900, 1, key=None, tooltip_key="lens_offset_x")
         self.make_slider(self.app.calib_outer_frame, "Linsen-Offset Y:", self.app.calib_lens_offset_y_var, -900, 900, 1, key=None, tooltip_key="lens_offset_y")
-        self.make_slider(self.app.calib_outer_frame, "Optisches Limit (mm):", self.app.calib_linsen_verzerrung_limit_var, 0.0, 100.0, 0.01, key=None, tooltip_key="linsen_verzerrung_limit")
+        self.make_slider(self.app.calib_outer_frame, "Optisches Limit (mm):", self.app.calib_linsen_verzerrung_limit_var, 0.0, 250.0, 0.01, key=None, tooltip_key="linsen_verzerrung_limit")
         # ---> HIER GREFT AB SOFORT DIE VOLE PRÄZISION OHNE SCALE-BESCHNITT! <---
         self.make_slider(self.app.calib_outer_frame, "Linsen-Verzerr.:", self.app.calib_linsen_verzerrung_var, -0.01, 0.01, 0.0, key=None, tooltip_key="linsen_verzerrung", hide_scale=True)
         self.make_slider(self.app.calib_outer_frame, "Linsen-r4 (Rand):", self.app.calib_linsen_verzerrung_r4_var, -0.0005, 0.0005, 0.0, key=None, tooltip_key="linsen_verzerrung_r4", hide_scale=True)

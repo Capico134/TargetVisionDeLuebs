@@ -346,7 +346,7 @@ class Helfer:
 
         # 1. ZIELSCHEIBEN-RINGE (Exakte 2D-Scheitelprojektion, 100% synchron mit Log & Roten Punkten)
         if is_ring and lens_cx is not None and lens_cy is not None:
-            if abs(korrektur) > 0.000001 or abs(korr_r4) > 0.000001:
+            if korrektur != 0.0 or korr_r4 != 0.0:
                 # 1. Scheibenzentrum in wahre physikalische Millimeter (relativ zur Linse) entzerren
                 true_cx, true_cy = Helfer.undistort_point_mm(
                     center_x, center_y, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit
@@ -399,7 +399,7 @@ class Helfer:
             draw_cx = int(round((center_x * z + ox) * scale_x))
             draw_cy = int(round((center_y * z + oy) * scale_y))
             
-            if r_mm_center > 0.05 and (abs(korrektur) > 0.000001 or abs(korr_r4) > 0.000001):
+            if r_mm_center > 0.05 and (korrektur != 0.0 or korr_r4 != 0.0):
                 rad = math.atan2(dy_mm, dx_mm)
                 angle_deg = math.degrees(rad)
                 
