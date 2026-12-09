@@ -444,8 +444,8 @@ class TargetDetector:
             sx, sy = shot['pos']
             
             # ---> DER ELA-FIX: Den Drift herausrechnen! <---
-            old_dx = shot.get('shift_x', 0)
-            old_dy = shot.get('shift_y', 0)
+            #old_dx = shot.get('shift_x', 0)
+            #old_dy = shot.get('shift_y', 0)
             clean_sx = sx - old_dx
             clean_sy = sy - old_dy
             
