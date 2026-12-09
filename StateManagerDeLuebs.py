@@ -168,6 +168,7 @@ class StateManager:
         self.historical_shots = []
         # ---> NEU: Speicher für die Nullpunkte beider Kameras
         self.nullpunkts = {'left': None, 'right': None}
+        self.frame_shapes = {'left': None, 'right': None}
         # --- NEU ---
         self.ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.nachkommastellen = config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1) # <--- NEU HINZUFÜGEN
@@ -211,18 +212,27 @@ class StateManager:
         """Speichert den exakten weißen Punkt aus der Kalibrierung."""
         self.nullpunkts[side] = (cx, cy)
 
+    #def _get_lens_center(self, side):
+    #    """ELA: Berechnet den physikalischen Linsenmittelpunkt inkl. manueller Justierung."""
+    #    seite_str = "links" if side == 'left' else "rechts"
+    #    crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
+    #    cam_w = self.config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280)
+    #    cam_h = self.config.getint('Kameras', f'cam_height_{seite_str}', fallback=720)
+    #    cut_l = self.config.getint(crop_sec, 'cut_left', fallback=0)
+    #    cut_t = self.config.getint(crop_sec, 'cut_top', fallback=0)
+    #    offset_x = self.config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
+    #    offset_y = self.config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
+    #    
+    #    return Helfer.get_optical_center(cam_w, cam_h, cut_l, cut_t, offset_x, offset_y)
+
+    def set_frame_shape(self, side, shape):
+        """Speichert die reale (gecroppte) Bildgröße (h, w) für die Linsenmittelpunkt-Berechnung."""
+        if shape is not None and len(shape) >= 2:
+            self.frame_shapes[side] = (int(shape[0]), int(shape[1]))
+
     def _get_lens_center(self, side):
-        """ELA: Berechnet den physikalischen Linsenmittelpunkt inkl. manueller Justierung."""
-        seite_str = "links" if side == 'left' else "rechts"
-        crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
-        cam_w = self.config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280)
-        cam_h = self.config.getint('Kameras', f'cam_height_{seite_str}', fallback=720)
-        cut_l = self.config.getint(crop_sec, 'cut_left', fallback=0)
-        cut_t = self.config.getint(crop_sec, 'cut_top', fallback=0)
-        offset_x = self.config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
-        offset_y = self.config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
-        
-        return Helfer.get_optical_center(cam_w, cam_h, cut_l, cut_t, offset_x, offset_y)
+        """ELA: Berechnet den physikalischen Linsenmittelpunkt aus der realen Bildgröße + Crop + Offset."""
+        return Helfer.get_optical_center_from_frame(self.config, side, self.frame_shapes.get(side))
 
     def calculate_score(self, side, cx, cy):
         """Berechnet den Ringwert für gegebene Koordinaten (Nutzt nun die zentrale Helper-Mathematik)."""

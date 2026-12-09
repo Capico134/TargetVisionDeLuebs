@@ -302,10 +302,17 @@ class Kalibrator:
         side = self.app.active_camera_var.get()
         seite_str = "links" if side == 'left' else "rechts"
         crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
-        cam_w = d_config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280)
-        cam_h = d_config.getint('Kameras', f'cam_height_{seite_str}', fallback=720)
-        cut_l = d_config.getint(crop_sec, 'cut_left', fallback=0)
-        cut_t = d_config.getint(crop_sec, 'cut_top', fallback=0)
+
+        ctx = getattr(self.app, 'current_context', None)
+        frame_shape = None
+        if ctx and ctx.ref_img is not None:
+            frame_shape = ctx.ref_img.shape[:2]
+        elif ctx and ctx.live_img is not None:
+            frame_shape = ctx.live_img.shape[:2]
+
+        cam_w, cam_h = Helfer.get_base_resolution(d_config, side, frame_shape)
+        cut_l = max(0, d_config.getint(crop_sec, 'cut_left', fallback=0))
+        cut_t = max(0, d_config.getint(crop_sec, 'cut_top', fallback=0))
         
         info_win = tk.Toplevel(self.app.root)
         info_win.title("Interaktive Kalibrierungs-Werkbank")
@@ -588,9 +595,9 @@ class Kalibrator:
                 der_edge = 1.0 + 3.0 * k2 * r_lim_sq + 5.0 * k4 * (r_lim_sq ** 2)
                 if der_edge < 0.05: return 1e9  # Verhindert, dass die Linse sich umkehrt
                 
-                l_cx = (cam_w / 2.0) - cut_l + ox
-                l_cy = (cam_h / 2.0) - cut_t + oy
-                
+                #l_cx = (cam_w / 2.0) - cut_l + ox
+                #l_cy = (cam_h / 2.0) - cut_t + oy
+                l_cx, l_cy = Helfer.get_optical_center(cam_w, cam_h, cut_l, cut_t, ox, oy)
                 true_cx, true_cy = Helfer.undistort_point_mm(c_x, c_y, l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm)
                 
                 total_loss = 0.0

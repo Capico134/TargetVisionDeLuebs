@@ -25,13 +25,51 @@ class Helfer:
                 return max([float(v) for v in ringe_dict.values()]) / 2.0
         return fallback
     
+    #@staticmethod
+    #def get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y):
+    #    return (cam_w / 2.0) - cut_l + off_x, (cam_h / 2.0) - cut_t + off_y
+    #
+    #@staticmethod
+    #def get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y):
+    #    return (cam_w / 2.0) - cut_l + off_x, (cam_h / 2.0) - cut_t + off_y
+    
+    @staticmethod
+    def get_base_resolution(config, side, frame_shape=None):
+        """
+        Rekonstruiert die Basis-Bildgröße (nach Quellen-Crop |T,B,L,R, aber VOR [Crop_Links/Rechts]).
+        Fallback auf cam_width/cam_height aus der Config nur, falls noch kein Bild vorliegt.
+        """
+        seite_str = "links" if side == 'left' else "rechts"
+        crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
+
+        if frame_shape is not None and len(frame_shape) >= 2 and frame_shape[0] > 0 and frame_shape[1] > 0:
+            img_h, img_w = frame_shape[:2]
+            cut_l = max(0, config.getint(crop_sec, 'cut_left', fallback=0))
+            cut_r = max(0, config.getint(crop_sec, 'cut_right', fallback=0))
+            cut_t = max(0, config.getint(crop_sec, 'cut_top', fallback=0))
+            cut_b = max(0, config.getint(crop_sec, 'cut_bottom', fallback=0))
+            return img_w + cut_l + cut_r, img_h + cut_t + cut_b
+
+        cam_w = config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280)
+        cam_h = config.getint('Kameras', f'cam_height_{seite_str}', fallback=720)
+        return cam_w, cam_h
+
     @staticmethod
     def get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y):
         return (cam_w / 2.0) - cut_l + off_x, (cam_h / 2.0) - cut_t + off_y
 
     @staticmethod
-    def get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y):
-        return (cam_w / 2.0) - cut_l + off_x, (cam_h / 2.0) - cut_t + off_y
+    def get_optical_center_from_frame(config, side, frame_shape=None):
+        """Single Source of Truth für (lens_cx, lens_cy) inkl. [Crop_*] und Linsen-Offset."""
+        seite_str = "links" if side == 'left' else "rechts"
+        crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
+
+        base_w, base_h = Helfer.get_base_resolution(config, side, frame_shape)
+        cut_l = max(0, config.getint(crop_sec, 'cut_left', fallback=0))
+        cut_t = max(0, config.getint(crop_sec, 'cut_top', fallback=0))
+        off_x = config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
+        off_y = config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
+        return Helfer.get_optical_center(base_w, base_h, cut_l, cut_t, off_x, off_y)
     
     @staticmethod
     def distort_radius(r_mm_true, korrektur, korr_r4, r_limit=None):

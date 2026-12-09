@@ -13,6 +13,7 @@ import LoggerDeLuebs
 from DetectionDeLuebs import TargetDetector
 from DateiManagerDeLuebs import DateiManager
 from AuditedConfig import AuditedConfigParser
+from HelperDeLuebs import Helfer
 
 class MatchDetailWindow(tk.Toplevel):
     def __init__(self, parent, match_id, zip_path):
@@ -943,23 +944,34 @@ class HighscoreViewer:
                     korrektur_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts', fallback=0.0)
                     korr_r4_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts_r4', fallback=0.0)
                     
-                    cam_w_l = config.getint('Kameras', 'cam_width_links', fallback=1280)
-                    cam_h_l = config.getint('Kameras', 'cam_height_links', fallback=720)
-                    cut_l_l = config.getint('Crop_Links', 'cut_left', fallback=0)
-                    cut_t_l = config.getint('Crop_Links', 'cut_top', fallback=0)
-                    off_x_l = config.getint('Kameras', 'lens_offset_x_links', fallback=0)
-                    off_y_l = config.getint('Kameras', 'lens_offset_y_links', fallback=0)
-                    
-                    cam_w_r = config.getint('Kameras', 'cam_width_rechts', fallback=1280)
-                    cam_h_r = config.getint('Kameras', 'cam_height_rechts', fallback=720)
-                    cut_l_r = config.getint('Crop_Rechts', 'cut_left', fallback=0)
-                    cut_t_r = config.getint('Crop_Rechts', 'cut_top', fallback=0)
-                    off_x_r = config.getint('Kameras', 'lens_offset_x_rechts', fallback=0)
-                    off_y_r = config.getint('Kameras', 'lens_offset_y_rechts', fallback=0)
-                    
-                    from HelperDeLuebs import Helfer
-                    lens_cx_l, lens_cy_l = Helfer.get_optical_center(cam_w_l, cam_h_l, cut_l_l, cut_t_l, off_x_l, off_y_l)
-                    lens_cx_r, lens_cy_r = Helfer.get_optical_center(cam_w_r, cam_h_r, cut_l_r, cut_t_r, off_x_r, off_y_r)
+                    def get_zip_frame_shape(side_name):
+                        """Liest (h, w) blitzschnell aus dem Bild-Header im ZIP (Fallback: None)."""
+                        candidates = [
+                            f"debug_bilder/referenz_{side_name}.png",
+                            f"debug_bilder/referenz_{side_name}.jpg",
+                            f"debug_bilder/letzte_aufnahme_{side_name}.png",
+                            f"debug_bilder/letzte_aufnahme_{side_name}.jpg",
+                            f"debug_bilder/cumulative_orig_{side_name}.png",
+                            f"debug_bilder/cumulative_orig_{side_name}.jpg",
+                        ]
+                        origs = sorted([
+                            f for f in zipf.namelist()
+                            if f.startswith("debug_bilder/Schuss_") and f.endswith("_orig.png") and f"_{side_name}_" in f
+                        ])
+                        if origs:
+                            candidates.append(origs[-1])
+
+                        for fname in candidates:
+                            if fname in zipf.namelist():
+                                try:
+                                    with Image.open(io.BytesIO(zipf.read(fname))) as im:
+                                        return (im.height, im.width)  # WICHTIG: (h, w) wie bei OpenCV!
+                                except Exception:
+                                    pass
+                        return None
+
+                    lens_cx_l, lens_cy_l = Helfer.get_optical_center_from_frame(config, 'left', get_zip_frame_shape('left'))
+                    lens_cx_r, lens_cy_r = Helfer.get_optical_center_from_frame(config, 'right', get_zip_frame_shape('right'))
                     
                     disziplin = "0180"
                     aktive_scheibe = config.get('Zielscheibe', 'aktive_scheibe', fallback='Laufende_Scheibe_10m')

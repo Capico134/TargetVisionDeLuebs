@@ -289,8 +289,15 @@ class TargetTracker:
         y2 = max(0, h - bottom)
         x1 = max(0, left)
         x2 = max(0, w - right)
-        if y1 >= y2 or x1 >= x2: return frame 
-        return frame[y1:y2, x1:x2]
+        if y1 >= y2 or x1 >= x2:
+            cropped = frame
+        else:
+            cropped = frame[y1:y2, x1:x2]
+
+        if hasattr(self.sm, 'set_frame_shape') and self.sm.frame_shapes.get(side) != cropped.shape[:2]:
+            self.sm.set_frame_shape(side, cropped.shape[:2])
+
+        return cropped
 
     def _get_shifted_frame(self, frame, side):
         """ELA: Verschiebt das Kamera-Rohbild passend zum aktuell berechneten Shift."""

@@ -645,8 +645,13 @@ class LaborRenderer:
             px_x = d_config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
             px_y = d_config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
             korrektur, korr_r4 = d_config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0), d_config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-            lens_cx = (d_config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_left', fallback=0) + d_config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
-            lens_cy = (d_config.getint('Kameras', f'cam_height_{seite_str}', fallback=720) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_top', fallback=0) + d_config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
+            
+            #lens_cx = (d_config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_left', fallback=0) + d_config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
+            #lens_cy = (d_config.getint('Kameras', f'cam_height_{seite_str}', fallback=720) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_top', fallback=0) + d_config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
+            ctx = getattr(self.app, 'current_context', None)
+            frame_shape = ctx.live_img.shape[:2] if (ctx and ctx.live_img is not None) else None
+            lens_cx, lens_cy = Helfer.get_optical_center_from_frame(d_config, side, frame_shape)
+            
             aktive_scheibe = d_config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
             #targets = self.app.dm.load_targets()
             kaliber_mm = float(targets[aktive_scheibe].get('kaliber_mm', 4.5)) if aktive_scheibe in targets and d_config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False) else d_config.getfloat('Erkennung', 'caliber_durchmesser', fallback=4.5)

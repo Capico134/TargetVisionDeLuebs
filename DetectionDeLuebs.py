@@ -102,20 +102,16 @@ class TargetDetector:
         # }
         # =========================================================================
         self.lens_cache = {}
-        for s_key, s_str, c_sec in [('left', 'links', 'Crop_Links'), ('right', 'rechts', 'Crop_Rechts')]:
+        for s_key, s_str in [('left', 'links'), ('right', 'rechts')]:
             korr = self.config.getfloat('Kameras', f'linsen_verzerrung_{s_str}', fallback=0.0)
             korr_r4 = self.config.getfloat('Kameras', f'linsen_verzerrung_{s_str}_r4', fallback=0.0)
-            cam_w = self.config.getint('Kameras', f'cam_width_{s_str}', fallback=1280)
-            cam_h = self.config.getint('Kameras', f'cam_height_{s_str}', fallback=720)
-            cut_l = self.config.getint(c_sec, 'cut_left', fallback=0)
-            cut_t = self.config.getint(c_sec, 'cut_top', fallback=0)
-            off_x = self.config.getint('Kameras', f'lens_offset_x_{s_str}', fallback=0)
-            off_y = self.config.getint('Kameras', f'lens_offset_y_{s_str}', fallback=0)
             cfg_lim = self.config.getfloat('Kameras', f'linsen_verzerrung_limit_{s_str}', fallback=0.0)
-            
-            lcx, lcy = Helfer.get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y)
+
+            ref_img = getattr(self, f'ref_{s_key}', None)
+            frame_shape = ref_img.shape[:2] if ref_img is not None else None
+            lcx, lcy = Helfer.get_optical_center_from_frame(self.config, s_key, frame_shape)
             r_lim = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=cfg_lim)
-            
+
             self.lens_cache[s_key] = {
                 'korr': korr, 'korr_r4': korr_r4,
                 'lens_cx': lcx, 'lens_cy': lcy, 'r_limit_mm': r_lim,
@@ -830,6 +826,15 @@ class TargetDetector:
         return feedback_data
 
     def set_reference_image(self, frame, side):
+        if frame is not None:
+            frame_shape = frame.shape[:2]
+            if hasattr(self.sm, 'set_frame_shape'):
+                self.sm.set_frame_shape(side, frame_shape)
+            if side in self.lens_cache:
+                lcx, lcy = Helfer.get_optical_center_from_frame(self.config, side, frame_shape)
+                self.lens_cache[side]['lens_cx'] = lcx
+                self.lens_cache[side]['lens_cy'] = lcy
+
         k = self.blur_kernel_size
         
         # ---> ELA-FIX: Wenn der Blur-Kernel 0 (oder ungültig) ist, 

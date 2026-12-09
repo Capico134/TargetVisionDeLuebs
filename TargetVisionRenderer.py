@@ -65,26 +65,20 @@ class TargetVisionRenderer:
         # ---> NEU: Einmaliges Caching der Kalibrierungs- und Linsendaten <---
         # =====================================================================
         self.cam_settings = {}
+        sm_shapes = getattr(getattr(self.tracker, 'sm', None), 'frame_shapes', {})
         for side in ['left', 'right']:
             seite_str = "links" if side == 'left' else "rechts"
-            crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
             px_x = config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
             px_y = config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
             korrektur = self.linsen_verzerrung_links if side == 'left' else self.linsen_verzerrung_rechts
-            # ---> FIX: r4 Term aus der Config auslesen <---
             korr_r4 = config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-            cam_w = config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280)
-            cam_h = config.getint('Kameras', f'cam_height_{seite_str}', fallback=720)
-            cut_l = config.getint(crop_sec, 'cut_left', fallback=0)
-            cut_t = config.getint(crop_sec, 'cut_top', fallback=0)
-            off_x = config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
-            off_y = config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
-            lens_cx = (cam_w / 2.0) - cut_l + off_x
-            lens_cy = (cam_h / 2.0) - cut_t + off_y
+            frame_shape = sm_shapes.get(side)
+            lens_cx, lens_cy = Helfer.get_optical_center_from_frame(config, side, frame_shape)
             self.cam_settings[side] = {
                 'px_x': px_x, 'px_y': px_y,
-                'korrektur': korrektur, 'korr_r4': korr_r4, # ---> FIX: Name auf korr_r4 angepasst (war 'kurve') <---
-                'lens_cx': lens_cx, 'lens_cy': lens_cy
+                'korrektur': korrektur, 'korr_r4': korr_r4,
+                'lens_cx': lens_cx, 'lens_cy': lens_cy,
+                'frame_shape': frame_shape
             }
 
     def _init_logo(self):
@@ -605,6 +599,15 @@ class TargetVisionRenderer:
             r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=config_limit)
             # ---> Daten blitzschnell aus dem RAM holen (NUR 1x PRO SEITE!) <---    
             c_set = self.cam_settings[side]
+            active_frame = frame_l if side == 'left' else frame_r
+            if active_frame is not None and active_frame.shape[:2] != c_set.get('frame_shape'):
+                new_lcx, new_lcy = Helfer.get_optical_center_from_frame(
+                    self.tracker.config, side, active_frame.shape[:2]
+                )
+                c_set['lens_cx'] = new_lcx
+                c_set['lens_cy'] = new_lcy
+                c_set['frame_shape'] = active_frame.shape[:2]
+
             px_x, px_y = c_set['px_x'], c_set['px_y']
             korrektur, korr_r4 = c_set['korrektur'], c_set['korr_r4']
             lens_cx, lens_cy = c_set['lens_cx'], c_set['lens_cy']
