@@ -7,6 +7,8 @@ import os
 from StateManagerDeLuebs import StateManager
 from HelperDeLuebs import Helfer
 from LaborContextDeLuebs import DummyDateiManager
+from LaborUIDeLuebs import ToolTip
+from HandbuchDeLuebs import PARAMETER_LEXIKON
 
 class Kalibrator:
     def __init__(self, app):
@@ -403,19 +405,25 @@ class Kalibrator:
         lock_off_x = tk.BooleanVar(value=False)
         lock_off_y = tk.BooleanVar(value=False)
         
-        def build_param_row(parent, label, tk_var, res, step, lock_var):
+        def build_param_row(parent, label, tk_var, res, step, lock_var, tooltip_key=None, tooltip_text=None):
             row = tk.Frame(parent)
             row.pack(fill=tk.X, pady=2)
             
             def toggle_lock():
                 lock_var.set(not lock_var.get())
                 btn_lock.config(text="🔒" if lock_var.get() else "🔓")
-                recalculate()  # <--- HIER: Zwingt das Log zum sofortigen Update!
+                recalculate()
                 
             btn_lock = tk.Button(row, text="🔒" if lock_var.get() else "🔓", command=toggle_lock, font=("Segoe UI Emoji", 8), width=3, relief=tk.FLAT)
             btn_lock.pack(side=tk.LEFT, padx=(0, 2))
+            ToolTip(btn_lock, "Fixiert diesen Parameter (🔒), sodass der Auto-Fit ihn nicht verändert.")
             
-            tk.Label(row, text=label, width=17, anchor="w").pack(side=tk.LEFT)
+            lbl = tk.Label(row, text=label, width=17, anchor="w")
+            lbl.pack(side=tk.LEFT)
+
+            tip = PARAMETER_LEXIKON.get(tooltip_key) if tooltip_key else tooltip_text
+            if tip:
+                ToolTip(lbl, tip)
             
             def nudge(amount):
                 if isinstance(tk_var, tk.IntVar):
@@ -432,16 +440,18 @@ class Kalibrator:
             entry.bind("<Return>", lambda e: recalculate())
             entry.bind("<FocusOut>", lambda e: recalculate())
 
-        # UI-Aufrufe mit zugeordnetem Lock
-        build_param_row(control_frame, "Zentrum X (cx):", var_cx, 0.1, 0.2, lock_cx)
-        build_param_row(control_frame, "Zentrum Y (cy):", var_cy, 0.1, 0.2, lock_cy)
-        build_param_row(control_frame, "Pixel pro mm X:", var_px_x, 0.001, 0.01, lock_px_x)
-        build_param_row(control_frame, "Pixel pro mm Y:", var_px_y, 0.001, 0.01, lock_px_y)
-        build_param_row(control_frame, "Linsen-Verzerr. (r2):", var_korr, 0.00001, 0.0001, lock_korr)
-        build_param_row(control_frame, "Linsen-Verzerr. (r4):", var_r4, 0.0000001, 0.000001, lock_r4)
-        build_param_row(control_frame, "Optisches Limit (mm):", var_limit, 0.5, 1.0, lock_limit) # <--- NEU
-        build_param_row(control_frame, "Linsen-Offset X:", var_off_x, 1, 5, lock_off_x)
-        build_param_row(control_frame, "Linsen-Offset Y:", var_off_y, 1, 5, lock_off_y)
+        # UI-Aufrufe mit zugeordnetem Lock & Tooltip (Single Source of Truth aus HandbuchDeLuebs)
+        build_param_row(control_frame, "Zentrum X (cx):", var_cx, 0.1, 0.2, lock_cx,
+                        tooltip_text="Horizontale X-Koordinate des Zielscheiben-Mittelpunkts (Nullpunkt) in Pixeln.")
+        build_param_row(control_frame, "Zentrum Y (cy):", var_cy, 0.1, 0.2, lock_cy,
+                        tooltip_text="Vertikale Y-Koordinate des Zielscheiben-Mittelpunkts (Nullpunkt) in Pixeln.")
+        build_param_row(control_frame, "Pixel pro mm X:", var_px_x, 0.001, 0.01, lock_px_x, tooltip_key="px_pro_mm")
+        build_param_row(control_frame, "Pixel pro mm Y:", var_px_y, 0.001, 0.01, lock_px_y, tooltip_key="px_pro_mm")
+        build_param_row(control_frame, "Linsen-Verzerr. (r2):", var_korr, 0.00001, 0.0001, lock_korr, tooltip_key="linsen_verzerrung")
+        build_param_row(control_frame, "Linsen-Verzerr. (r4):", var_r4, 0.0000001, 0.000001, lock_r4, tooltip_key="linsen_verzerrung_r4")
+        build_param_row(control_frame, "Optisches Limit (mm):", var_limit, 0.5, 1.0, lock_limit, tooltip_key="linsen_verzerrung_limit")
+        build_param_row(control_frame, "Linsen-Offset X:", var_off_x, 1, 5, lock_off_x, tooltip_key="lens_offset_x")
+        build_param_row(control_frame, "Linsen-Offset Y:", var_off_y, 1, 5, lock_off_y, tooltip_key="lens_offset_y")
 
         # 1. Den Rahmen für das Protokoll erstellen
         txt_frame = tk.LabelFrame(info_win, text="Protokoll & Validierung")
