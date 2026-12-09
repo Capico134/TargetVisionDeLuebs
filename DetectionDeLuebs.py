@@ -446,8 +446,10 @@ class TargetDetector:
             # ---> DER ELA-FIX: Den Drift herausrechnen! <---
             #old_dx = shot.get('shift_x', 0)
             #old_dy = shot.get('shift_y', 0)
-            clean_sx = sx - old_dx
-            clean_sy = sy - old_dy
+            #clean_sx = sx - old_dx
+            #clean_sy = sy - old_dy
+            clean_sx = sx
+            clean_sy = sy
             
             r_local = shot.get('cal_radius') or self.get_local_caliber_radius(side, clean_sx, clean_sy)
             
