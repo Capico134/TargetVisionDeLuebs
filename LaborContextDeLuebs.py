@@ -985,85 +985,86 @@ class LaborContext:
 
 
 
-        apply_mode = "ALL"
-        
-        if not current_path:
-            titel = "Globale Einstellungen speichern"
-            text = "Möchtest du diese Werte direkt in die System-Konfiguration schreiben?\n\n▶ Sie gelten ab sofort als Standard für alle NEUEN Matches.\n\nDas Labor wird danach geschlossen."
-            if not messagebox.askyesno(titel, text): return
-            
-        elif os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
-            titel = "Live-System aktualisieren"
-            text = "Möchtest du diese Einstellungen an das laufende System am Schießstand senden?\n\n▶ Das aktuelle Match wird sofort damit fortgesetzt.\n▶ Das Labor wird danach geschlossen."
-            if not messagebox.askyesno(titel, text): return
-            
-        else:
-            if changed_items:
-                titel = "Intelligentes Speichern (Smart-Save)"
-                max_len = 99
-                changes_text = "\n".join([f"• [{sec}] {k}: {o_v} ➔ {c_v}" if o_v is not None else f"• [{sec}] {k}: {c_v}" for sec, k, o_v, c_v in changed_items[:max_len]])
-                if len(changed_items) > max_len:
-                    changes_text += f"\n... und {len(changed_items) - max_len} weitere."
-                    
-                msg = (
-                    f"Du betrachtest gerade ein historisches Match-Paket.\n"
-                    f"Folgende {len(changed_items)} Parameter hast du im Labor verändert:\n\n"
-                    f"{changes_text}\n\n"
-                    "Wie möchtest du speichern?\n\n"
-                    "[ NUR GEÄNDERTE ] = Überträgt nur die rot markierten Werte in dein Live-System.\n"
-                    "[ ALLES ÜBERSCHREIBEN ] = Macht diese historische Config zum neuen globalen Standard."
-                )
-                
-                def custom_prompt():
-                    result = tk.StringVar(value="")
-                    dlg = tk.Toplevel(app.root)
-                    dlg.title(titel)
-                    sf = app.root.winfo_fpixels('1i') / 96.0
-                    w, h = int(560 * sf), int(420 * sf)
-                    dlg.geometry(f"{w}x{h}")
-                    dlg.attributes('-topmost', True)
-                    dlg.focus_force()
-                    
-                    btn_frame = tk.Frame(dlg, pady=12, bg="#f0f0f0")
-                    btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
-                    
-                    def set_res(val):
-                        result.set(val)
-                        dlg.destroy()
-                        
-                    tk.Button(btn_frame, text="Nur Geänderte", bg="#27ae60", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("CHANGED")).pack(side=tk.LEFT, padx=15)
-                    tk.Button(btn_frame, text="Alles Überschreiben", bg="#e74c3c", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("ALL")).pack(side=tk.LEFT, padx=15)
-                    tk.Button(btn_frame, text="Abbrechen", font=("Arial", 10), command=lambda: set_res("CANCEL")).pack(side=tk.RIGHT, padx=15)
-                    
-                    text_frame = tk.Frame(dlg)
-                    text_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=15)
-                    
-                    scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
-                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-                    
-                    txt_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Arial", 10), yscrollcommand=scrollbar.set, bg="#fafafa", padx=10, pady=10)
-                    txt_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-                    scrollbar.config(command=txt_widget.yview)
-                    
-                    txt_widget.insert(tk.END, msg)
-                    txt_widget.config(state=tk.DISABLED) 
-                    
-                    app.root.wait_window(dlg)
-                    return result.get()
-                
-                choice = custom_prompt()
-                if choice == "CANCEL" or choice == "":
-                    return
-                apply_mode = choice
-                
-            else:
-                titel = "Keine Änderungen erkannt"
-                text = (
-                    "Du hast im Labor keine Parameter verändert (keine roten Markierungen).\n\n"
-                    "Möchtest du die historische Config dieses ZIP-Paketes trotzdem zum neuen globalen Standard machen (Alles überschreiben)?"
-                )
-                if not messagebox.askyesno(titel, text): return
-                apply_mode = "ALL"
+#        apply_mode = "ALL"
+#        
+#        if not current_path:
+#            titel = "Globale Einstellungen speichern"
+#            text = "Möchtest du diese Werte direkt in die System-Konfiguration schreiben?\n\n▶ Sie gelten ab sofort als Standard für alle NEUEN Matches.\n\nDas Labor wird danach geschlossen."
+#            if not messagebox.askyesno(titel, text): return
+#            
+#        elif os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
+#            titel = "Live-System aktualisieren"
+#            text = "Möchtest du diese Einstellungen an das laufende System am Schießstand senden?\n\n▶ Das aktuelle Match wird sofort damit fortgesetzt.\n▶ Das Labor wird danach geschlossen."
+#            if not messagebox.askyesno(titel, text): return
+#            
+#        else:
+#            if changed_items:
+#                titel = "Intelligentes Speichern (Smart-Save)"
+#                max_len = 99
+#                changes_text = "\n".join([f"• [{sec}] {k}: {o_v} ➔ {c_v}" if o_v is not None else f"• [{sec}] {k}: {c_v}" for sec, k, o_v, c_v in changed_items[:max_len]])
+#                if len(changed_items) > max_len:
+#                    changes_text += f"\n... und {len(changed_items) - max_len} weitere."
+#                    
+#                msg = (
+#                    f"Du betrachtest gerade ein historisches Match-Paket.\n"
+#                    f"Folgende {len(changed_items)} Parameter hast du im Labor verändert:\n\n"
+#                    f"{changes_text}\n\n"
+#                    "Wie möchtest du speichern?\n\n"
+#                    "[ NUR GEÄNDERTE ] = Überträgt nur die rot markierten Werte in dein Live-System.\n"
+#                    "[ ALLES ÜBERSCHREIBEN ] = Macht diese historische Config zum neuen globalen Standard."
+#                )
+#                
+#                def custom_prompt():
+#                    result = tk.StringVar(value="")
+#                    dlg = tk.Toplevel(app.root)
+#                    dlg.title(titel)
+#                    sf = app.root.winfo_fpixels('1i') / 96.0
+#                    w, h = int(560 * sf), int(420 * sf)
+#                    dlg.geometry(f"{w}x{h}")
+#                    dlg.attributes('-topmost', True)
+#                    dlg.focus_force()
+#                    
+#                    btn_frame = tk.Frame(dlg, pady=12, bg="#f0f0f0")
+#                    btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
+#                    
+#                    def set_res(val):
+#                        result.set(val)
+#                        dlg.destroy()
+#                        
+#                    tk.Button(btn_frame, text="Nur Geänderte", bg="#27ae60", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("CHANGED")).pack(side=tk.LEFT, padx=15)
+#                    tk.Button(btn_frame, text="Alles Überschreiben", bg="#e74c3c", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("ALL")).pack(side=tk.LEFT, padx=15)
+#                    tk.Button(btn_frame, text="Abbrechen", font=("Arial", 10), command=lambda: set_res("CANCEL")).pack(side=tk.RIGHT, padx=15)
+#                    
+#                    text_frame = tk.Frame(dlg)
+#                    text_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=15)
+#                    
+#                    scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
+#                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+#                    
+#                    txt_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Arial", 10), yscrollcommand=scrollbar.set, bg="#fafafa", padx=10, pady=10)
+#                    txt_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+#                    scrollbar.config(command=txt_widget.yview)
+#                    
+#                    txt_widget.insert(tk.END, msg)
+#                    txt_widget.config(state=tk.DISABLED) 
+#                    
+#                    app.root.wait_window(dlg)
+#                    return result.get()
+#                
+#                choice = custom_prompt()
+#                if choice == "CANCEL" or choice == "":
+#                    return
+#                apply_mode = choice
+#                
+#            else:
+#                titel = "Keine Änderungen erkannt"
+#                text = (
+#                    "Du hast im Labor keine Parameter verändert (keine roten Markierungen).\n\n"
+#                    "Möchtest du die historische Config dieses ZIP-Paketes trotzdem zum neuen globalen Standard machen (Alles überschreiben)?"
+#                )
+#                if not messagebox.askyesno(titel, text): return
+#                apply_mode = "ALL"
+#
 
         d_config = app.package_data['config']
         if d_config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False):
