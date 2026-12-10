@@ -403,8 +403,9 @@ class ZeitrafferApp:
     def _select_video(self):
         path = filedialog.askopenfilename(
             title="Video auswählen",
+            parent=self.root,
             filetypes=[("Video-Dateien", "*.mp4 *.mkv *.avi *.mov"), ("Alle Dateien", "*.*")]
-        )
+        )   
         if not path:
             return
         self.video_path.set(path)
@@ -416,6 +417,7 @@ class ZeitrafferApp:
         initial_dir = os.path.dirname(self.video_path.get()) if self.video_path.get() else None
         path = filedialog.askopenfilename(
             title="match.json oder Match-ZIP auswählen",
+            parent=self.root,
             initialdir=initial_dir,
             filetypes=[("Match-Daten (JSON / ZIP)", "*.json *.zip"), ("Alle Dateien", "*.*")]
         )

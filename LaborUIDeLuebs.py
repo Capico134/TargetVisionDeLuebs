@@ -671,7 +671,7 @@ class LaborUIBuilder:
 
         def release_focus(event):
             try:
-                valid_classes = ('Entry', 'TCombobox', 'Text', 'Listbox', 'Scrollbar', 'TScrollbar')
+                valid_classes = ('Entry', 'TEntry', 'Spinbox', 'TSpinbox', 'TCombobox', 'Text', 'Listbox', 'Scrollbar', 'TScrollbar')
                 if event.widget.winfo_class() not in valid_classes:
                     if event.widget != self.app.lbl_image:
                         # ---> DER FIX: Fokus bleibt in dem Fenster (Toplevel), in das geklickt wurde! <---
