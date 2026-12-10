@@ -1,0 +1,783 @@
+import json
+import os
+import re
+import statistics
+import subprocess
+import tempfile
+import threading
+import zipfile
+from datetime import datetime
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
+
+
+# =============================================================================
+# 1. HILFS- & LOGIKFUNKTIONEN (unabhängig von der GUI)
+# =============================================================================
+
+def parse_float(text, default=0.0):
+    """Parst Komma- oder Punkt-Zahlen fehlertolerant."""
+    try:
+        return float(str(text).strip().replace(",", "."))
+    except ValueError:
+        return default
+
+
+def format_time(seconds):
+    """Formatiert Sekunden als MM:SS.s (unterstützt auch negative Werte)."""
+    sign = "-" if seconds < 0 else ""
+    s = abs(seconds)
+    mins = int(s // 60)
+    rem = s - mins * 60
+    return f"{sign}{mins:02d}:{rem:04.1f}"
+
+
+def parse_time(text):
+    """Parst 'MM:SS.s', 'HH:MM:SS' oder reine Sekunden (z.B. '95,5')."""
+    raw = text.strip().replace(",", ".")
+    if ":" not in raw:
+        return float(raw)
+    parts = [float(p) for p in raw.split(":")]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    raise ValueError("Ungültiges Zeitformat")
+
+
+def load_match_data(path):
+    """Lädt match.json direkt oder ohne Entpacken aus einer .zip-Datei."""
+    if path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path, "r") as zf:
+            json_files = [
+                name for name in zf.namelist()
+                if name.lower().endswith(".json") and not name.startswith("__MACOSX")
+            ]
+            if not json_files:
+                raise ValueError("Keine JSON-Datei im ZIP-Archiv gefunden.")
+            # Bevorzuge exakt 'match.json'
+            target = next(
+                (n for n in json_files if os.path.basename(n).lower() == "match.json"),
+                json_files[0]
+            )
+            with zf.open(target) as f:
+                return json.loads(f.read().decode("utf-8")), os.path.basename(target)
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f), os.path.basename(path)
+
+
+def calc_offset_seconds(video_path, start_zeit_str):
+    """Berechnet den Zeitversatz (Match-Start minus Video-Start) inkl. negativem Offset."""
+    if not video_path or not start_zeit_str:
+        return 0.0
+    match = re.search(r"_(\d{8})_(\d{6})", os.path.basename(video_path))
+    if not match:
+        return 0.0
+    try:
+        vid_dt = datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
+        match_dt = datetime.strptime(start_zeit_str, "%d.%m.%y %H:%M:%S")
+        return (match_dt - vid_dt).total_seconds()
+    except ValueError:
+        return 0.0
+
+
+def group_timeline_events(timeline, offset, merge_tol=0.5):
+    """Fasst Treffer mit gleichem/fast gleichem Zeitstempel zu einem Ereignis zusammen."""
+    sorted_entries = sorted(timeline, key=lambda e: e["t"])
+    groups = []
+    for entry in sorted_entries:
+        t = float(entry["t"])
+        score = entry.get("score")
+        if groups and abs(t - groups[-1]["t_match"]) <= merge_tol:
+            groups[-1]["scores"].append(score)
+        else:
+            groups.append({"t_match": t, "scores": [score]})
+
+    events = []
+    for g in groups:
+        valid_scores = [s for s in g["scores"] if s is not None]
+        count = len(g["scores"])
+        if valid_scores:
+            info = f"{count} Treffer (max {max(valid_scores):.1f})" if count > 1 else f"1 Treffer ({valid_scores[0]:.1f})"
+        else:
+            info = f"{count} Treffer"
+        events.append({
+            "active": True,
+            "t_match": g["t_match"],
+            "t_video": g["t_match"] + offset,
+            "source": "JSON",
+            "info": info,
+        })
+    return events
+
+
+def detect_gap_suggestions(events, threshold_factor=1.75):
+    """Erkennt offensichtliche Lücken anhand des Median-Intervalls und erstellt Vorschläge."""
+    active_times = sorted(e["t_video"] for e in events if e["active"])
+    if len(active_times) < 2:
+        return [], 0.0
+
+    diffs = [active_times[i] - active_times[i - 1] for i in range(1, len(active_times))]
+    median_gap = statistics.median(diffs)
+    if median_gap <= 1.0:
+        return [], median_gap
+
+    existing_times = [e["t_video"] for e in events]
+    suggestions = []
+    for i in range(1, len(active_times)):
+        t1, t2 = active_times[i - 1], active_times[i]
+        gap = t2 - t1
+        if gap >= threshold_factor * median_gap:
+            n_intervals = max(2, round(gap / median_gap))
+            step = gap / n_intervals
+            for k in range(1, n_intervals):
+                t_sugg = t1 + k * step
+                if all(abs(t_sugg - et) > 2.0 for et in existing_times):
+                    suggestions.append({
+                        "active": True,
+                        "t_match": None,
+                        "t_video": t_sugg,
+                        "source": "Auto-Vorschlag",
+                        "info": f"Lücke (~{median_gap:.1f}s Takt)",
+                    })
+    return suggestions, median_gap
+
+
+def build_merged_windows(active_events, vorlauf, dauer, max_duration=None):
+    """Erzeugt sortierte, überlappungsfreie Echtzeit-Fenster."""
+    raw = []
+    for ev in active_events:
+        start = max(0.0, ev["t_video"] - vorlauf)
+        end = start + dauer
+        if max_duration is not None:
+            if start >= max_duration:
+                continue
+            end = min(end, max_duration)
+        raw.append((start, end))
+
+    raw.sort()
+    merged = []
+    for start, end in raw:
+        if not merged or start > merged[-1][1]:
+            merged.append([start, end])
+        else:
+            merged[-1][1] = max(merged[-1][1], end)
+    return merged
+
+
+def estimate_output_duration(merged_windows, total_duration, speed_factor):
+    """Berechnet die geschätzte Endlänge des gekürzten Videos."""
+    if total_duration is None or total_duration <= 0:
+        return None
+    normal_time = sum(end - start for start, end in merged_windows)
+    fast_time = max(0.0, total_duration - normal_time)
+    return normal_time + (fast_time / speed_factor)
+
+
+def build_ffmpeg_filter(merged_windows, speed_factor, total_duration=None):
+    """Erstellt den FFmpeg filter_complex_script Text."""
+    filter_parts = []
+    concat_inputs = []
+    idx = 0
+    current_pos = 0.0
+
+    for start, end in merged_windows:
+        if start > current_pos + 0.01:
+            filter_parts.append(
+                f"[0:v]trim=start={current_pos:.3f}:end={start:.3f},"
+                f"setpts=(PTS-STARTPTS)/{speed_factor}[v{idx}];"
+            )
+            concat_inputs.append(f"[v{idx}]")
+            idx += 1
+
+        filter_parts.append(
+            f"[0:v]trim=start={start:.3f}:end={end:.3f},"
+            f"setpts=PTS-STARTPTS[v{idx}];"
+        )
+        concat_inputs.append(f"[v{idx}]")
+        idx += 1
+        current_pos = end
+
+    # Rest nach dem letzten Fenster beschleunigen
+    if total_duration is None or current_pos < total_duration - 0.1:
+        filter_parts.append(
+            f"[0:v]trim=start={current_pos:.3f},"
+            f"setpts=(PTS-STARTPTS)/{speed_factor}[v{idx}];"
+        )
+        concat_inputs.append(f"[v{idx}]")
+        idx += 1
+
+    filter_parts.append(f"{''.join(concat_inputs)}concat=n={idx}:v=1:a=0[outv]")
+    return "\n".join(filter_parts)
+
+
+# =============================================================================
+# 2. TKINTER GUI
+# =============================================================================
+
+class ZeitrafferApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("TargetVision Video-Zeitraffer")
+        self.root.geometry("1220x740")
+        self.root.minsize(1000, 620)
+
+        # Zustand
+        self.video_path = tk.StringVar()
+        self.json_path = tk.StringVar()
+        self.offset_var = tk.StringVar(value="0.0")
+        self.vorlauf_var = tk.StringVar(value="2.0")
+        self.dauer_var = tk.StringVar(value="10.0")
+        self.speed_var = tk.StringVar(value="4.0")
+        self.crf_var = tk.StringVar(value="23")
+
+        self.events = []
+        self.video_cap = None
+        self.video_duration = None
+        self.video_fps = 30.0
+        self.preview_photo = None
+        self.current_preview_sec = 0.0
+        self._updating_slider = False
+        self.is_rendering = False
+
+        self._build_ui()
+        self._bind_param_updates()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _build_ui(self):
+        pad = {"padx": 8, "pady": 5}
+
+        # --- 1. Dateien & Offset ---
+        file_frame = ttk.LabelFrame(self.root, text="1. Dateien & Zeitversatz", padding=8)
+        file_frame.pack(fill="x", **pad)
+        file_frame.columnconfigure(1, weight=1)
+
+        ttk.Label(file_frame, text="Video (.mp4):").grid(row=0, column=0, sticky="w", padx=4)
+        ttk.Entry(file_frame, textvariable=self.video_path, state="readonly").grid(row=0, column=1, sticky="ew", padx=4)
+        ttk.Button(file_frame, text="Auswählen...", command=self._select_video).grid(row=0, column=2, padx=4)
+
+        ttk.Label(file_frame, text="Match-Daten (.json / .zip):").grid(row=1, column=0, sticky="w", padx=4, pady=(4, 0))
+        ttk.Entry(file_frame, textvariable=self.json_path, state="readonly").grid(row=1, column=1, sticky="ew", padx=4, pady=(4, 0))
+        ttk.Button(file_frame, text="Auswählen...", command=self._select_json).grid(row=1, column=2, padx=4, pady=(4, 0))
+
+        # --- 2. Parameter ---
+        param_frame = ttk.LabelFrame(self.root, text="2. Parameter (Echtzeit-Fenster & Zeitraffer)", padding=8)
+        param_frame.pack(fill="x", **pad)
+
+        params = [
+            ("Offset (s):", self.offset_var, 8),
+            ("Vorlauf (s):", self.vorlauf_var, 6),
+            ("Gesamtdauer (s):", self.dauer_var, 6),
+            ("Zeitraffer (x):", self.speed_var, 6),
+            ("CRF (Qualität):", self.crf_var, 5),
+        ]
+        for col, (label, var, width) in enumerate(params):
+            ttk.Label(param_frame, text=label).grid(row=0, column=col * 2, sticky="w", padx=(10 if col else 4, 2))
+            ttk.Entry(param_frame, textvariable=var, width=width).grid(row=0, column=col * 2 + 1, sticky="w", padx=(0, 6))
+
+        ttk.Button(param_frame, text="Lücken vorschlagen", command=self._run_gap_detection).grid(row=0, column=10, padx=(16, 4))
+
+        # --- 3. Hauptbereich: Tabelle links + Vorschau rechts ---
+        main_pane = ttk.PanedWindow(self.root, orient="horizontal")
+        main_pane.pack(fill="both", expand=True, **pad)
+
+        # Linke Seite: Tabelle
+        left_frame = ttk.LabelFrame(main_pane, text="3. Treffer-Zeitpunkte (Klick auf ☑ zum Umschalten, Doppelklick zum Bearbeiten)", padding=6)
+        main_pane.add(left_frame, weight=3)
+
+        cols = ("active", "time", "window", "orig_gap", "ff_pause", "new_gap", "source", "info")
+        self.tree = ttk.Treeview(left_frame, columns=cols, show="headings", selectmode="browse")
+
+        headers = {
+            "active": ("Aktiv", 45, "center"),
+            "time": ("Video-Zeit", 80, "center"),
+            "window": ("Echtzeit-Fenster", 125, "center"),
+            "orig_gap": ("Abstand Orig.", 88, "e"),
+            "ff_pause": ("Pause (Zeitraffer)", 105, "e"),
+            "new_gap": ("Abstand Neu", 88, "e"),
+            "source": ("Quelle", 100, "center"),
+            "info": ("Info", 135, "w"),
+        }
+        for c, (text, width, anchor) in headers.items():
+            self.tree.heading(c, text=text)
+            self.tree.column(c, width=width, anchor=anchor, stretch=(c == "info"))
+
+        self.tree.tag_configure("auto", background="#FFF7D6")
+        self.tree.tag_configure("manual", background="#E6F4EA")
+        self.tree.tag_configure("inactive", foreground="#999999")
+
+        scroll = ttk.Scrollbar(left_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="top", fill="both", expand=True)
+        scroll.place(relx=1.0, rely=0, relheight=0.88, anchor="ne")
+
+        self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<Double-1>", self._on_tree_double_click)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+
+        btn_bar = ttk.Frame(left_frame)
+        btn_bar.pack(fill="x", pady=(6, 0))
+        ttk.Button(btn_bar, text="+ Manuell hinzufügen", command=self._add_manual_dialog).pack(side="left", padx=2)
+        ttk.Button(btn_bar, text="Zeit bearbeiten", command=self._edit_selected_time).pack(side="left", padx=2)
+        ttk.Button(btn_bar, text="Zeile löschen", command=self._delete_selected).pack(side="left", padx=2)
+        ttk.Button(btn_bar, text="Alle Auto-Vorschläge entfernen", command=self._clear_suggestions).pack(side="right", padx=2)
+
+        # Rechte Seite: Vorschauvideo
+        right_frame = ttk.LabelFrame(main_pane, text="Vorschau & Stelle auswählen", padding=6)
+        main_pane.add(right_frame, weight=2)
+
+        self.preview_label = tk.Label(
+            right_frame,
+            text="Video laden für Vorschau" if cv2 else "OpenCV (cv2) nicht gefunden –\nVorschau deaktiviert",
+            bg="#1E1E1E", fg="#CCCCCC", width=54, height=16
+        )
+        self.preview_label.pack(fill="both", expand=True, pady=(0, 6))
+
+        self.slider_var = tk.DoubleVar(value=0.0)
+        self.slider = ttk.Scale(right_frame, from_=0.0, to=100.0, variable=self.slider_var, command=self._on_slider_move)
+        self.slider.pack(fill="x", padx=4)
+
+        nav_frame = ttk.Frame(right_frame)
+        nav_frame.pack(fill="x", pady=4)
+        ttk.Button(nav_frame, text="◀ -5s", width=6, command=lambda: self._nudge_preview(-5.0)).pack(side="left", padx=2)
+        ttk.Button(nav_frame, text="◀ -1s", width=6, command=lambda: self._nudge_preview(-1.0)).pack(side="left", padx=2)
+        self.preview_time_lbl = ttk.Label(nav_frame, text="00:00.0 / --:--.-", anchor="center")
+        self.preview_time_lbl.pack(side="left", fill="x", expand=True)
+        ttk.Button(nav_frame, text="+1s ▶", width=6, command=lambda: self._nudge_preview(1.0)).pack(side="right", padx=2)
+        ttk.Button(nav_frame, text="+5s ▶", width=6, command=lambda: self._nudge_preview(5.0)).pack(side="right", padx=2)
+
+        ttk.Button(
+            right_frame,
+            text="+ Aktuelle Vorschau-Position als Treffer setzen",
+            command=self._add_from_preview
+        ).pack(fill="x", pady=(4, 0))
+
+        # --- 4. Zusammenfassung & Start ---
+        bottom_frame = ttk.Frame(self.root, padding=(8, 4, 8, 8))
+        bottom_frame.pack(fill="x")
+
+        self.summary_lbl = ttk.Label(bottom_frame, text="Bitte Video und Match-Daten laden.")
+        self.summary_lbl.pack(side="left", fill="x", expand=True)
+
+        self.start_btn = ttk.Button(bottom_frame, text="Video erstellen (FFmpeg)", command=self._start_render)
+        self.start_btn.pack(side="right", padx=4)
+
+    def _bind_param_updates(self):
+        self.offset_var.trace_add("write", lambda *_: self._apply_offset_change())
+        for var in (self.vorlauf_var, self.dauer_var, self.speed_var):
+            var.trace_add("write", lambda *_: self._refresh_table())
+
+    # -------------------------------------------------------------------------
+    # Datei-Handling & Video-Vorschau
+    # -------------------------------------------------------------------------
+
+    def _select_video(self):
+        path = filedialog.askopenfilename(
+            title="Video auswählen",
+            filetypes=[("Video-Dateien", "*.mp4 *.mkv *.avi *.mov"), ("Alle Dateien", "*.*")]
+        )
+        if not path:
+            return
+        self.video_path.set(path)
+        self._open_video_preview(path)
+        self._recalc_auto_offset_if_json_loaded()
+        self._refresh_table()
+
+    def _select_json(self):
+        initial_dir = os.path.dirname(self.video_path.get()) if self.video_path.get() else None
+        path = filedialog.askopenfilename(
+            title="match.json oder Match-ZIP auswählen",
+            initialdir=initial_dir,
+            filetypes=[("Match-Daten (JSON / ZIP)", "*.json *.zip"), ("Alle Dateien", "*.*")]
+        )
+        if not path:
+            return
+        try:
+            data, inner_name = load_match_data(path)
+        except Exception as exc:
+            messagebox.showerror("Fehler beim Laden", f"Konnte Datei nicht lesen:\n{exc}")
+            return
+
+        self.json_path.set(f"{path}  [{inner_name}]" if path.lower().endswith(".zip") else path)
+        self._raw_match_data = data
+
+        start_zeit = data.get("metadata", {}).get("start_zeit", "")
+        offset = calc_offset_seconds(self.video_path.get(), start_zeit)
+        self.offset_var.set(f"{offset:.1f}")
+
+        self.events = group_timeline_events(data.get("timeline", []), offset)
+        self._refresh_table()
+
+    def _recalc_auto_offset_if_json_loaded(self):
+        if hasattr(self, "_raw_match_data"):
+            start_zeit = self._raw_match_data.get("metadata", {}).get("start_zeit", "")
+            offset = calc_offset_seconds(self.video_path.get(), start_zeit)
+            self.offset_var.set(f"{offset:.1f}")
+
+    def _open_video_preview(self, path):
+        if self.video_cap is not None:
+            self.video_cap.release()
+            self.video_cap = None
+        self.video_duration = None
+
+        if cv2 is None:
+            return
+        cap = cv2.VideoCapture(path)
+        if not cap.isOpened():
+            return
+        self.video_cap = cap
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        self.video_fps = fps if fps and fps > 0 else 30.0
+        if frames and frames > 0:
+            self.video_duration = frames / self.video_fps
+            self.slider.configure(to=self.video_duration)
+        self._show_frame_at(0.0)
+
+    def _show_frame_at(self, seconds):
+        if self.video_cap is None or cv2 is None:
+            return
+        if self.video_duration is not None:
+            seconds = max(0.0, min(seconds, max(0.0, self.video_duration - 0.05)))
+        self.current_preview_sec = seconds
+
+        self._updating_slider = True
+        self.slider_var.set(seconds)
+        self._updating_slider = False
+
+        dur_str = format_time(self.video_duration) if self.video_duration else "--:--.-"
+        self.preview_time_lbl.config(text=f"{format_time(seconds)} / {dur_str}")
+
+        self.video_cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000.0)
+        ok, frame = self.video_cap.read()
+        if not ok or frame is None:
+            return
+
+        # Proportional auf Vorschaugröße skalieren
+        max_w, max_h = 460, 310
+        h, w = frame.shape[:2]
+        scale = min(max_w / w, max_h / h)
+        new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
+        resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+
+        # Native PPM-Anzeige in Tkinter (ohne Pillow-Abhängigkeit)
+        ppm_bytes = f"P6 {new_w} {new_h} 255\n".encode("ascii") + rgb.tobytes()
+        self.preview_photo = tk.PhotoImage(data=ppm_bytes)
+        self.preview_label.config(image=self.preview_photo, text="")
+
+    def _on_slider_move(self, val):
+        if self._updating_slider:
+            return
+        self._show_frame_at(float(val))
+
+    def _nudge_preview(self, delta):
+        self._show_frame_at(self.current_preview_sec + delta)
+
+    def _add_from_preview(self):
+        if not self.video_path.get():
+            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.")
+            return
+        self.events.append({
+            "active": True,
+            "t_match": None,
+            "t_video": self.current_preview_sec,
+            "source": "Manuell",
+            "info": "Aus Vorschau",
+        })
+        self._refresh_table()
+
+    # -------------------------------------------------------------------------
+    # Tabellen-Logik & Interaktionen
+    # -------------------------------------------------------------------------
+
+    def _apply_offset_change(self):
+        offset = parse_float(self.offset_var.get(), None)
+        if offset is None:
+            return
+        for ev in self.events:
+            if ev["t_match"] is not None:
+                ev["t_video"] = ev["t_match"] + offset
+        self._refresh_table()
+
+    def _refresh_table(self):
+        self.events.sort(key=lambda e: e["t_video"])
+        selected_idx = self._get_selected_index()
+
+        self.tree.delete(*self.tree.get_children())
+
+        vorlauf = max(0.0, parse_float(self.vorlauf_var.get(), 2.0))
+        dauer = max(0.5, parse_float(self.dauer_var.get(), 10.0))
+        speed = max(0.5, parse_float(self.speed_var.get(), 4.0))
+
+        prev_active_ev = None
+        prev_win_end = None
+
+        for idx, ev in enumerate(self.events):
+            t_vid = ev["t_video"]
+            win_start = max(0.0, t_vid - vorlauf)
+            win_end = win_start + dauer
+            if self.video_duration is not None:
+                win_end = min(win_end, self.video_duration)
+
+            orig_gap_str = "-"
+            ff_pause_str = "-"
+            new_gap_str = "-"
+
+            if ev["active"]:
+                if prev_active_ev is not None:
+                    orig_gap = t_vid - prev_active_ev["t_video"]
+                    orig_gap_str = f"{orig_gap:.1f} s"
+
+                    if win_start >= prev_win_end:
+                        pause_orig = win_start - prev_win_end
+                        pause_new = pause_orig / speed
+                        # Abstand zwischen vorherigem Treffer und aktuellem Treffer im Ergebnisvideo
+                        new_gap = (prev_win_end - prev_active_ev["t_video"]) + pause_new + (t_vid - win_start)
+                        ff_pause_str = f"{pause_new:.1f} s"
+                        new_gap_str = f"{new_gap:.1f} s"
+                    else:
+                        ff_pause_str = "0.0 s (überl.)"
+                        new_gap_str = f"{orig_gap:.1f} s"
+
+                prev_active_ev = ev
+                prev_win_end = win_end
+
+            tag = "inactive" if not ev["active"] else (
+                "auto" if ev["source"] == "Auto-Vorschlag" else (
+                    "manual" if ev["source"] == "Manuell" else ""
+                )
+            )
+
+            self.tree.insert(
+                "", "end", iid=str(idx),
+                values=(
+                    "☑" if ev["active"] else "☐",
+                    format_time(t_vid),
+                    f"{format_time(win_start)} - {format_time(win_end)}",
+                    orig_gap_str,
+                    ff_pause_str,
+                    new_gap_str,
+                    ev["source"],
+                    ev["info"],
+                ),
+                tags=(tag,) if tag else ()
+            )
+
+        if selected_idx is not None and 0 <= selected_idx < len(self.events):
+            self.tree.selection_set(str(selected_idx))
+
+        self._update_summary(vorlauf, dauer, speed)
+
+    def _update_summary(self, vorlauf, dauer, speed):
+        active = [e for e in self.events if e["active"]]
+        merged = build_merged_windows(active, vorlauf, dauer, self.video_duration)
+        est = estimate_output_duration(merged, self.video_duration, speed)
+
+        if self.video_duration and est is not None:
+            self.summary_lbl.config(
+                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster)  |  "
+                     f"Original: {format_time(self.video_duration)}  →  Geschätzt neu: ~{format_time(est)}"
+            )
+        else:
+            self.summary_lbl.config(
+                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster)"
+            )
+
+    def _get_selected_index(self):
+        sel = self.tree.selection()
+        return int(sel[0]) if sel else None
+
+    def _on_tree_click(self, event):
+        col = self.tree.identify_column(event.x)
+        row_id = self.tree.identify_row(event.y)
+        if col == "#1" and row_id:
+            idx = int(row_id)
+            self.events[idx]["active"] = not self.events[idx]["active"]
+            self._refresh_table()
+
+    def _on_tree_double_click(self, event):
+        col = self.tree.identify_column(event.x)
+        if col == "#1":
+            return
+        self._edit_selected_time()
+
+    def _on_tree_select(self, _event):
+        idx = self._get_selected_index()
+        if idx is not None:
+            self._show_frame_at(self.events[idx]["t_video"])
+
+    def _add_manual_dialog(self):
+        default_str = format_time(self.current_preview_sec)
+        val = simpledialog.askstring(
+            "Treffer hinzufügen",
+            "Video-Zeitpunkt eingeben (MM:SS.s oder Sekunden):",
+            initialvalue=default_str,
+            parent=self.root
+        )
+        if not val:
+            return
+        try:
+            t_vid = parse_time(val)
+        except ValueError:
+            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.")
+            return
+        self.events.append({
+            "active": True,
+            "t_match": None,
+            "t_video": max(0.0, t_vid),
+            "source": "Manuell",
+            "info": "Manuell eingetragen",
+        })
+        self._refresh_table()
+
+    def _edit_selected_time(self):
+        idx = self._get_selected_index()
+        if idx is None:
+            return
+        ev = self.events[idx]
+        val = simpledialog.askstring(
+            "Zeitpunkt anpassen",
+            "Neuer Video-Zeitpunkt (MM:SS.s oder Sekunden):",
+            initialvalue=format_time(ev["t_video"]),
+            parent=self.root
+        )
+        if not val:
+            return
+        try:
+            t_vid = parse_time(val)
+        except ValueError:
+            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.")
+            return
+        ev["t_video"] = max(0.0, t_vid)
+        ev["t_match"] = None  # Manuell korrigiert -> nicht mehr durch Offset verschieben
+        self._refresh_table()
+
+    def _delete_selected(self):
+        idx = self._get_selected_index()
+        if idx is None:
+            return
+        del self.events[idx]
+        self._refresh_table()
+
+    def _run_gap_detection(self):
+        suggestions, median_gap = detect_gap_suggestions(self.events)
+        if not suggestions:
+            msg = (
+                f"Keine offensichtliche Lücke gefunden (Median-Abstand: {median_gap:.1f} s)."
+                if median_gap > 0 else "Mindestens 2 aktive Treffer erforderlich."
+            )
+            messagebox.showinfo("Lückenanalyse", msg)
+            return
+        self.events.extend(suggestions)
+        self._refresh_table()
+        messagebox.showinfo(
+            "Vorschläge ergänzt",
+            f"{len(suggestions)} Lücken-Vorschlag/-Vorschläge hinzugefügt (Basis-Takt: ~{median_gap:.1f} s).\n"
+            "Du kannst sie in der Tabelle anklicken, in der Vorschau prüfen, verschieben oder deaktivieren."
+        )
+
+    def _clear_suggestions(self):
+        self.events = [e for e in self.events if e["source"] != "Auto-Vorschlag"]
+        self._refresh_table()
+
+    # -------------------------------------------------------------------------
+    # FFmpeg Rendering (im Hintergrund-Thread)
+    # -------------------------------------------------------------------------
+
+    def _start_render(self):
+        if self.is_rendering:
+            return
+        video = self.video_path.get()
+        if not video or not os.path.exists(video):
+            messagebox.showwarning("Kein Video", "Bitte zuerst eine Video-Datei auswählen.")
+            return
+
+        vorlauf = max(0.0, parse_float(self.vorlauf_var.get(), 2.0))
+        dauer = max(0.5, parse_float(self.dauer_var.get(), 10.0))
+        speed = max(0.5, parse_float(self.speed_var.get(), 4.0))
+        crf = int(max(0, min(51, parse_float(self.crf_var.get(), 23))))
+
+        active = [e for e in self.events if e["active"]]
+        if not active:
+            if not messagebox.askyesno("Keine Treffer aktiv", "Keine aktiven Treffer. Komplettes Video beschleunigen?"):
+                return
+
+        merged = build_merged_windows(active, vorlauf, dauer, self.video_duration)
+        filter_script = build_ffmpeg_filter(merged, speed, self.video_duration)
+
+        base, ext = os.path.splitext(video)
+        default_out = f"{base}_fast_small{ext}"
+        output_path = filedialog.asksaveasfilename(
+            title="Ausgabevideo speichern unter",
+            initialdir=os.path.dirname(video),
+            initialfile=os.path.basename(default_out),
+            defaultextension=ext,
+            filetypes=[("MP4-Video", "*.mp4"), ("Alle Dateien", "*.*")]
+        )
+        if not output_path:
+            return
+
+        self.is_rendering = True
+        self.start_btn.config(state="disabled", text="FFmpeg läuft...")
+        self.summary_lbl.config(text=f"Rendere Video nach {os.path.basename(output_path)} ...")
+
+        threading.Thread(
+            target=self._run_ffmpeg_thread,
+            args=(video, output_path, filter_script, crf),
+            daemon=True
+        ).start()
+
+    def _run_ffmpeg_thread(self, video_path, output_path, filter_script, crf):
+        filter_file = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
+                tf.write(filter_script)
+                filter_file = tf.name
+
+            cmd = [
+                "ffmpeg", "-y",
+                "-i", video_path,
+                "-filter_complex_script", filter_file,
+                "-map", "[outv]",
+                "-vcodec", "libx264",
+                "-crf", str(crf),
+                "-preset", "fast",
+                output_path,
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr[-600:] if result.stderr else "Unbekannter FFmpeg-Fehler")
+
+            size_mb = os.path.getsize(output_path) / (1024 * 1024)
+            self.root.after(0, lambda: self._on_render_done(True, f"Fertig! Gespeichert ({size_mb:.1f} MB): {output_path}"))
+        except Exception as exc:
+            self.root.after(0, lambda err=str(exc): self._on_render_done(False, err))
+        finally:
+            if filter_file and os.path.exists(filter_file):
+                os.remove(filter_file)
+
+    def _on_render_done(self, success, message):
+        self.is_rendering = False
+        self.start_btn.config(state="normal", text="Video erstellen (FFmpeg)")
+        self._refresh_table()
+        if success:
+            messagebox.showinfo("Erfolgreich", message)
+        else:
+            messagebox.showerror("FFmpeg-Fehler", message)
+
+    def _on_close(self):
+        if self.video_cap is not None:
+            self.video_cap.release()
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    ZeitrafferApp(root)
+    root.mainloop()
