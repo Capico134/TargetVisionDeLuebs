@@ -50,6 +50,15 @@ def parse_time(text):
     raise ValueError("Ungültiges Zeitformat")
 
 
+def is_out_of_bounds(t_video, video_duration):
+    """Prüft, ob ein Zeitpunkt vor Videostart oder nach Videoende liegt."""
+    if t_video < 0.0:
+        return True
+    if video_duration is not None and t_video > video_duration:
+        return True
+    return False
+
+
 def load_match_data(path):
     """Lädt match.json direkt oder ohne Entpacken aus einer .zip-Datei."""
     if path.lower().endswith(".zip"):
@@ -60,7 +69,6 @@ def load_match_data(path):
             ]
             if not json_files:
                 raise ValueError("Keine JSON-Datei im ZIP-Archiv gefunden.")
-            # Bevorzuge exakt 'match.json'
             target = next(
                 (n for n in json_files if os.path.basename(n).lower() == "match.json"),
                 json_files[0]
@@ -152,6 +160,8 @@ def build_merged_windows(active_events, vorlauf, dauer, max_duration=None):
     """Erzeugt sortierte, überlappungsfreie Echtzeit-Fenster."""
     raw = []
     for ev in active_events:
+        if is_out_of_bounds(ev["t_video"], max_duration):
+            continue
         start = max(0.0, ev["t_video"] - vorlauf)
         end = start + dauer
         if max_duration is not None:
@@ -203,7 +213,6 @@ def build_ffmpeg_filter(merged_windows, speed_factor, total_duration=None):
         idx += 1
         current_pos = end
 
-    # Rest nach dem letzten Fenster beschleunigen
     if total_duration is None or current_pos < total_duration - 0.1:
         filter_parts.append(
             f"[0:v]trim=start={current_pos:.3f},"
@@ -224,8 +233,8 @@ class ZeitrafferApp:
     def __init__(self, root):
         self.root = root
         self.root.title("TargetVision Video-Zeitraffer")
-        self.root.geometry("1220x740")
-        self.root.minsize(1000, 620)
+        self.root.geometry("1260x750")
+        self.root.minsize(1040, 620)
 
         # Zustand
         self.video_path = tk.StringVar()
@@ -252,8 +261,8 @@ class ZeitrafferApp:
     def _build_ui(self):
         pad = {"padx": 8, "pady": 5}
 
-        # --- 1. Dateien & Offset ---
-        file_frame = ttk.LabelFrame(self.root, text="1. Dateien & Zeitversatz", padding=8)
+        # --- 1. Dateien ---
+        file_frame = ttk.LabelFrame(self.root, text="1. Dateien", padding=8)
         file_frame.pack(fill="x", **pad)
         file_frame.columnconfigure(1, weight=1)
 
@@ -265,22 +274,30 @@ class ZeitrafferApp:
         ttk.Entry(file_frame, textvariable=self.json_path, state="readonly").grid(row=1, column=1, sticky="ew", padx=4, pady=(4, 0))
         ttk.Button(file_frame, text="Auswählen...", command=self._select_json).grid(row=1, column=2, padx=4, pady=(4, 0))
 
-        # --- 2. Parameter ---
+        # --- 2. Parameter & Offset ---
         param_frame = ttk.LabelFrame(self.root, text="2. Parameter (Echtzeit-Fenster & Zeitraffer)", padding=8)
         param_frame.pack(fill="x", **pad)
 
+        ttk.Label(param_frame, text="Offset (s):").grid(row=0, column=0, sticky="w", padx=(4, 2))
+        ttk.Entry(param_frame, textvariable=self.offset_var, width=10).grid(row=0, column=1, sticky="w", padx=(0, 2))
+        ttk.Button(param_frame, text="0", width=3, command=lambda: self.offset_var.set("0.0")).grid(row=0, column=2, padx=(0, 6))
+
+        self.offset_warn_lbl = tk.Label(param_frame, text="", fg="#B00020", font=("Segoe UI", 9, "bold"))
+        self.offset_warn_lbl.grid(row=0, column=3, sticky="w", padx=(0, 12))
+
         params = [
-            ("Offset (s):", self.offset_var, 8),
             ("Vorlauf (s):", self.vorlauf_var, 6),
             ("Gesamtdauer (s):", self.dauer_var, 6),
             ("Zeitraffer (x):", self.speed_var, 6),
             ("CRF (Qualität):", self.crf_var, 5),
         ]
-        for col, (label, var, width) in enumerate(params):
-            ttk.Label(param_frame, text=label).grid(row=0, column=col * 2, sticky="w", padx=(10 if col else 4, 2))
-            ttk.Entry(param_frame, textvariable=var, width=width).grid(row=0, column=col * 2 + 1, sticky="w", padx=(0, 6))
+        col = 4
+        for label, var, width in params:
+            ttk.Label(param_frame, text=label).grid(row=0, column=col, sticky="w", padx=(6, 2))
+            ttk.Entry(param_frame, textvariable=var, width=width).grid(row=0, column=col + 1, sticky="w", padx=(0, 6))
+            col += 2
 
-        ttk.Button(param_frame, text="Lücken vorschlagen", command=self._run_gap_detection).grid(row=0, column=10, padx=(16, 4))
+        ttk.Button(param_frame, text="Lücken vorschlagen", command=self._run_gap_detection).grid(row=0, column=col, padx=(12, 4))
 
         # --- 3. Hauptbereich: Tabelle links + Vorschau rechts ---
         main_pane = ttk.PanedWindow(self.root, orient="horizontal")
@@ -295,13 +312,13 @@ class ZeitrafferApp:
 
         headers = {
             "active": ("Aktiv", 45, "center"),
-            "time": ("Video-Zeit", 80, "center"),
+            "time": ("Video-Zeit", 82, "center"),
             "window": ("Echtzeit-Fenster", 125, "center"),
             "orig_gap": ("Abstand Orig.", 88, "e"),
             "ff_pause": ("Pause (Zeitraffer)", 105, "e"),
             "new_gap": ("Abstand Neu", 88, "e"),
             "source": ("Quelle", 100, "center"),
-            "info": ("Info", 135, "w"),
+            "info": ("Info", 140, "w"),
         }
         for c, (text, width, anchor) in headers.items():
             self.tree.heading(c, text=text)
@@ -309,6 +326,7 @@ class ZeitrafferApp:
 
         self.tree.tag_configure("auto", background="#FFF7D6")
         self.tree.tag_configure("manual", background="#E6F4EA")
+        self.tree.tag_configure("oob", background="#FADBD8", foreground="#922B21")
         self.tree.tag_configure("inactive", foreground="#999999")
 
         scroll = ttk.Scrollbar(left_frame, orient="vertical", command=self.tree.yview)
@@ -328,7 +346,7 @@ class ZeitrafferApp:
         ttk.Button(btn_bar, text="Alle Auto-Vorschläge entfernen", command=self._clear_suggestions).pack(side="right", padx=2)
 
         # Rechte Seite: Vorschauvideo
-        right_frame = ttk.LabelFrame(main_pane, text="Vorschau & Stelle auswählen", padding=6)
+        right_frame = ttk.LabelFrame(main_pane, text="Vorschau & Kalibrierung", padding=6)
         main_pane.add(right_frame, weight=2)
 
         self.preview_label = tk.Label(
@@ -355,7 +373,13 @@ class ZeitrafferApp:
             right_frame,
             text="+ Aktuelle Vorschau-Position als Treffer setzen",
             command=self._add_from_preview
-        ).pack(fill="x", pady=(4, 0))
+        ).pack(fill="x", pady=(4, 2))
+
+        ttk.Button(
+            right_frame,
+            text="Offset an ausgewähltem Treffer ausrichten",
+            command=self._calibrate_offset_from_preview
+        ).pack(fill="x", pady=(2, 0))
 
         # --- 4. Zusammenfassung & Start ---
         bottom_frame = ttk.Frame(self.root, padding=(8, 4, 8, 8))
@@ -458,15 +482,13 @@ class ZeitrafferApp:
         if not ok or frame is None:
             return
 
-        # Proportional auf Vorschaugröße skalieren
-        max_w, max_h = 460, 310
+        max_w, max_h = 460, 300
         h, w = frame.shape[:2]
         scale = min(max_w / w, max_h / h)
         new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
         resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
 
-        # Native PPM-Anzeige in Tkinter (ohne Pillow-Abhängigkeit)
         ppm_bytes = f"P6 {new_w} {new_h} 255\n".encode("ascii") + rgb.tobytes()
         self.preview_photo = tk.PhotoImage(data=ppm_bytes)
         self.preview_label.config(image=self.preview_photo, text="")
@@ -492,6 +514,26 @@ class ZeitrafferApp:
         })
         self._refresh_table()
 
+    def _calibrate_offset_from_preview(self):
+        """Richtet den globalen Offset anhand der aktuellen Vorschau-Position und des gewählten JSON-Treffers aus."""
+        if not self.video_path.get():
+            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.")
+            return
+        idx = self._get_selected_index()
+        if idx is None:
+            messagebox.showinfo("Hinweis", "Bitte zuerst in der Tabelle einen JSON-Treffer anklicken.")
+            return
+        ev = self.events[idx]
+        if ev["t_match"] is None:
+            messagebox.showinfo(
+                "Hinweis",
+                "Dieser Eintrag hat keinen JSON-Zeitstempel (manuell/Vorschlag).\n"
+                "Bitte einen JSON-Treffer in der Tabelle auswählen."
+            )
+            return
+        new_offset = self.current_preview_sec - ev["t_match"]
+        self.offset_var.set(f"{new_offset:.1f}")
+
     # -------------------------------------------------------------------------
     # Tabellen-Logik & Interaktionen
     # -------------------------------------------------------------------------
@@ -514,12 +556,18 @@ class ZeitrafferApp:
         vorlauf = max(0.0, parse_float(self.vorlauf_var.get(), 2.0))
         dauer = max(0.5, parse_float(self.dauer_var.get(), 10.0))
         speed = max(0.5, parse_float(self.speed_var.get(), 4.0))
+        offset = parse_float(self.offset_var.get(), 0.0)
 
         prev_active_ev = None
         prev_win_end = None
+        oob_active_count = 0
 
         for idx, ev in enumerate(self.events):
             t_vid = ev["t_video"]
+            oob = is_out_of_bounds(t_vid, self.video_duration)
+            if oob and ev["active"]:
+                oob_active_count += 1
+
             win_start = max(0.0, t_vid - vorlauf)
             win_end = win_start + dauer
             if self.video_duration is not None:
@@ -528,8 +576,9 @@ class ZeitrafferApp:
             orig_gap_str = "-"
             ff_pause_str = "-"
             new_gap_str = "-"
+            win_str = "Außerhalb" if oob else f"{format_time(win_start)} - {format_time(win_end)}"
 
-            if ev["active"]:
+            if ev["active"] and not oob:
                 if prev_active_ev is not None:
                     orig_gap = t_vid - prev_active_ev["t_video"]
                     orig_gap_str = f"{orig_gap:.1f} s"
@@ -537,7 +586,6 @@ class ZeitrafferApp:
                     if win_start >= prev_win_end:
                         pause_orig = win_start - prev_win_end
                         pause_new = pause_orig / speed
-                        # Abstand zwischen vorherigem Treffer und aktuellem Treffer im Ergebnisvideo
                         new_gap = (prev_win_end - prev_active_ev["t_video"]) + pause_new + (t_vid - win_start)
                         ff_pause_str = f"{pause_new:.1f} s"
                         new_gap_str = f"{new_gap:.1f} s"
@@ -548,18 +596,23 @@ class ZeitrafferApp:
                 prev_active_ev = ev
                 prev_win_end = win_end
 
-            tag = "inactive" if not ev["active"] else (
-                "auto" if ev["source"] == "Auto-Vorschlag" else (
-                    "manual" if ev["source"] == "Manuell" else ""
-                )
-            )
+            if not ev["active"]:
+                tag = "inactive"
+            elif oob:
+                tag = "oob"
+            elif ev["source"] == "Auto-Vorschlag":
+                tag = "auto"
+            elif ev["source"] == "Manuell":
+                tag = "manual"
+            else:
+                tag = ""
 
             self.tree.insert(
                 "", "end", iid=str(idx),
                 values=(
                     "☑" if ev["active"] else "☐",
                     format_time(t_vid),
-                    f"{format_time(win_start)} - {format_time(win_end)}",
+                    win_str,
                     orig_gap_str,
                     ff_pause_str,
                     new_gap_str,
@@ -572,21 +625,30 @@ class ZeitrafferApp:
         if selected_idx is not None and 0 <= selected_idx < len(self.events):
             self.tree.selection_set(str(selected_idx))
 
-        self._update_summary(vorlauf, dauer, speed)
+        # Offset-Warnung aktualisieren
+        offset_implausible = (self.video_duration is not None and abs(offset) > self.video_duration)
+        if oob_active_count > 0 or offset_implausible:
+            self.offset_warn_lbl.config(text="⚠ Offset prüfen!")
+        else:
+            self.offset_warn_lbl.config(text="")
 
-    def _update_summary(self, vorlauf, dauer, speed):
+        self._update_summary(vorlauf, dauer, speed, oob_active_count)
+
+    def _update_summary(self, vorlauf, dauer, speed, oob_active_count):
         active = [e for e in self.events if e["active"]]
         merged = build_merged_windows(active, vorlauf, dauer, self.video_duration)
         est = estimate_output_duration(merged, self.video_duration, speed)
 
+        warn_suffix = f"  |  ⚠ {oob_active_count} Treffer außerhalb des Videos!" if oob_active_count > 0 else ""
+
         if self.video_duration and est is not None:
             self.summary_lbl.config(
                 text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster)  |  "
-                     f"Original: {format_time(self.video_duration)}  →  Geschätzt neu: ~{format_time(est)}"
+                     f"Original: {format_time(self.video_duration)}  →  Geschätzt neu: ~{format_time(est)}{warn_suffix}"
             )
         else:
             self.summary_lbl.config(
-                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster)"
+                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster){warn_suffix}"
             )
 
     def _get_selected_index(self):
@@ -610,7 +672,9 @@ class ZeitrafferApp:
     def _on_tree_select(self, _event):
         idx = self._get_selected_index()
         if idx is not None:
-            self._show_frame_at(self.events[idx]["t_video"])
+            t_vid = self.events[idx]["t_video"]
+            if not is_out_of_bounds(t_vid, self.video_duration):
+                self._show_frame_at(t_vid)
 
     def _add_manual_dialog(self):
         default_str = format_time(self.current_preview_sec)
@@ -655,7 +719,7 @@ class ZeitrafferApp:
             messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.")
             return
         ev["t_video"] = max(0.0, t_vid)
-        ev["t_match"] = None  # Manuell korrigiert -> nicht mehr durch Offset verschieben
+        ev["t_match"] = None
         self._refresh_table()
 
     def _delete_selected(self):
@@ -704,6 +768,18 @@ class ZeitrafferApp:
         crf = int(max(0, min(51, parse_float(self.crf_var.get(), 23))))
 
         active = [e for e in self.events if e["active"]]
+        oob_active = [e for e in active if is_out_of_bounds(e["t_video"], self.video_duration)]
+
+        if oob_active:
+            proceed = messagebox.askyesno(
+                "Treffer außerhalb des Videos",
+                f"{len(oob_active)} von {len(active)} aktiven Treffern liegen außerhalb der Videolänge "
+                f"(rot markiert) und werden ignoriert.\n\n"
+                "Bitte prüfe ggf. zuerst den Offset. Trotzdem rendern?"
+            )
+            if not proceed:
+                return
+
         if not active:
             if not messagebox.askyesno("Keine Treffer aktiv", "Keine aktiven Treffer. Komplettes Video beschleunigen?"):
                 return
