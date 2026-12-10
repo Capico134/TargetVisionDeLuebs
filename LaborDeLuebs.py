@@ -26,7 +26,8 @@ from DateiManagerDeLuebs import DateiManager
 from StateManagerDeLuebs import StateManager
 from KalibrierungDeLuebs import Kalibrator
 import tools.KameraTestAdvaced as KameraTestAdvaced
-import tools.MatchIntegrity as MatchIntegrity  # <--- NEU
+import tools.MatchIntegrity as MatchIntegrity
+import tools.video_zeitraffer_gui as VideoZeitraffer  # <--- NEU
 
 #import LoggerDeLuebs
 #from HandbuchDeLuebs import PARAMETER_LEXIKON
@@ -793,6 +794,9 @@ class LaborApp:
 
     def start_match_integrity(self):
         MatchIntegrity.start_ui(self.root, self)
+
+    def start_video_zeitraffer(self):
+        VideoZeitraffer.start_ui(self.root, self)
 
     def update_frame_title(self, status=None):
         """Aktualisiert die Überschrift des Bild-Bereichs mit dynamischem Zoom, Shortcuts und optionalem Status."""

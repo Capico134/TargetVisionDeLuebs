@@ -852,6 +852,28 @@ class ZeitrafferApp:
             self.video_cap.release()
         self.root.destroy()
 
+def start_ui(parent_root, labor_app=None):
+    """Startet den Video-Zeitraffer als eigenes Fenster aus dem Labor heraus."""
+    win = tk.Toplevel(parent_root)
+    app = ZeitrafferApp(win)
+
+    # Bonus: Wenn im Labor bereits ein Match-ZIP geladen ist, direkt übernehmen
+    zip_path = getattr(labor_app, "current_zip_path", None) if labor_app else None
+    if zip_path and os.path.exists(zip_path):
+        try:
+            data, inner_name = load_match_data(zip_path)
+            app.json_path.set(f"{zip_path}  [{inner_name}]")
+            app._raw_match_data = data
+            app.offset_var.set("0.0")
+            app.events = group_timeline_events(data.get("timeline", []), 0.0)
+            app._refresh_table()
+        except Exception:
+            pass
+
+    win.lift()
+    win.focus_force()
+    return app
+
 
 if __name__ == "__main__":
     root = tk.Tk()
