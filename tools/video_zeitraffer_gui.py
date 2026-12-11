@@ -1105,7 +1105,7 @@ def start_ui(parent_root, labor_app=None):
                 if labor_app and hasattr(labor_app, "active_camera_var")
                 else None
             )
-            auto_vid = find_matching_video(zip_path, start_zeit, preferred_side=preferred_side))
+            auto_vid = find_matching_video(zip_path, start_zeit, preferred_side=preferred_side)
             if auto_vid:
                 app.video_path.set(auto_vid)
                 app._open_video_preview(auto_vid)
