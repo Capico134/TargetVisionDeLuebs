@@ -138,6 +138,8 @@ Die Datenbank für die Ring-Durchmesser (in Millimetern). Wenn dein Schützenver
 Hier liegen alle deine gespeicherten Erfolge:
 - highscore.json: Die "Bestenliste". Sie speichert nur die reinen Text-Daten (Namen, Ringe, Datum), damit die Highscore-Tabelle blitzschnell laden kann.
 - logs/ (Die Match-Archive): Für jedes gespeicherte Match wird hier ein ZIP (z.B. MATCH000042.zip) abgelegt. Dieses ZIP enthält die Zeitlinie aller Schüsse (match.json), einen Snapshot der Einstellungen und alle Kamerabilder. Das ist die Datei, die du später im Labor analysieren kannst.
+- rec/ (Video-Aufnahmen): Hier landen deine mit dem Rec-Button aufgezeichneten MP4-Videos (benannt nach Datum und Uhrzeit). Der Video-Zeitraffer im Labor findet das passende Video zu einem geladenen Match hier automatisch.
+
 
 📂 labor_export/ (Die Transit-Zone)
 Der Maschinenraum für das "Live-Tuning". Wenn du aus dem Live-System ins Labor wechselst, packt das System alle Live-Bilder in eine "Live_Tuning_Bridge.zip" und legt sie hier ab.
@@ -179,6 +181,17 @@ Achtung: Wenn Du jetzt "Einstellungen Speichern" verwendest, dann  nimmst du die
 3) Überlagerung: Kamerabild gemixt mit der Maske.
 4) Raw-Diff: Die ungeschminkte Wahrheit VOR der Filterung.
 5) Rohes Bild: Das reine Kamerabild aus dem ZIP.
+
+--- 🎬 MATCH-VIDEO FÜR WHATSAPP (ZEITRAFFER) ---
+Du möchtest ein komplettes Match als kompaktes Video verschicken, bei dem die Pausen im Zeitraffer laufen und jeder Treffer in Echtzeit zu sehen ist?
+
+1. Aufnahme starten: Im Live-System mit LINKSKLICK auf den "Rec"-Button klicken (nimmt die komplette Oberfläche inkl. Anzeige auf; Rechtsklick nimmt nur das rohe Kamerabild auf).
+2. Match starten: Wie gewohnt die Zielscheibe per Reset-Button als Referenz setzen und schießen.
+3. Beenden & Speichern: Nach dem letzten Schuss zuerst die Aufnahme stoppen, danach das Match wie gewohnt speichern.
+4. Video kürzen: Das gespeicherte Match im Labor öffnen und oben über "⚙️ Werkzeuge → 🎬 Video-Zeitraffer" das Tool starten. Match-Daten und das passende Video aus savegames/rec/ werden automatisch geladen und synchronisiert.
+5. Export: Einfach auf "Video erstellen (FFmpeg)" klicken – die fertige, stark komprimierte MP4-Datei liegt direkt neben der Originalaufnahme.
+
+💡 Tipp: Falls ein Treffer im Video fehlt oder der Versatz bei alten Aufnahmen nicht passt, kannst du fehlende Stellen über "Lücken vorschlagen" ergänzen oder den Offset über die Videovorschau mit einem Klick neu ausrichten.
 
 --- ⌛def process_and_display(self): ---
 Haupt-Pipeline des Labors für den Bildwechsel (Zeitreise) und die Analyse.

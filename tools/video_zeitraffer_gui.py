@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+import platform
 from datetime import datetime
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -92,6 +93,62 @@ def calc_offset_seconds(video_path, start_zeit_str):
         return (match_dt - vid_dt).total_seconds()
     except ValueError:
         return 0.0
+
+def find_matching_video(match_path, start_zeit_str, max_diff_sec=240, min_size_mb=5.0, preferred_side=None):
+    """Sucht im zugehörigen rec-Ordner nach der zeitlich naheliegendsten MP4-Aufnahme."""
+    if not match_path or not start_zeit_str:
+        return None
+    try:
+        match_dt = datetime.strptime(start_zeit_str, "%d.%m.%y %H:%M:%S")
+    except ValueError:
+        return None
+
+    wrong_raw_prefix = None
+    if preferred_side == "left":
+        wrong_raw_prefix = "raw_right_"
+    elif preferred_side == "right":
+        wrong_raw_prefix = "raw_left_"
+
+    match_dir = os.path.dirname(os.path.abspath(match_path))
+    search_dirs = [
+        os.path.join(os.path.dirname(match_dir), "rec"),
+        match_dir,
+    ]
+
+    min_bytes = min_size_mb * 1024 * 1024
+    best_path = None
+    best_diff = max_diff_sec + 1.0
+
+    for folder in search_dirs:
+        if not os.path.isdir(folder):
+            continue
+        for fname in os.listdir(folder):
+            low = fname.lower()
+            if not low.endswith(".mp4") or "_fast_small" in low:
+                continue
+            if wrong_raw_prefix and low.startswith(wrong_raw_prefix):
+                continue
+            m = re.search(r"_(\d{8})_(\d{6})\.mp4$", fname, re.IGNORECASE)
+            if not m:
+                continue
+            try:
+                vid_dt = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+            except ValueError:
+                continue
+
+            full_path = os.path.join(folder, fname)
+            try:
+                if os.path.getsize(full_path) < min_bytes:
+                    continue
+            except OSError:
+                continue
+
+            diff = abs((match_dt - vid_dt).total_seconds())
+            if diff <= max_diff_sec and diff < best_diff:
+                best_diff = diff
+                best_path = full_path
+
+    return best_path
 
 
 def group_timeline_events(timeline, offset, merge_tol=0.5, include_match_start=True):
@@ -451,6 +508,13 @@ class ZeitrafferApp:
         self._raw_match_data = data
 
         start_zeit = data.get("metadata", {}).get("start_zeit", "")
+
+        if not self.video_path.get():
+            auto_vid = find_matching_video(path, start_zeit)
+            if auto_vid:
+                self.video_path.set(auto_vid)
+                self._open_video_preview(auto_vid)
+
         offset = calc_offset_seconds(self.video_path.get(), start_zeit)
         self.offset_var.set(f"{offset:.1f}")
 
@@ -921,7 +985,7 @@ class ZeitrafferApp:
                 raise RuntimeError(err_text[-600:] if err_text else "Unbekannter FFmpeg-Fehler")
 
             size_mb = os.path.getsize(output_path) / (1024 * 1024)
-            self.root.after(0, lambda: self._on_render_done(True, f"Fertig! Gespeichert ({size_mb:.1f} MB): {output_path}"))
+            self.root.after(0, lambda p=output_path, s=size_mb: self._on_render_done(True, p, s))
         except Exception as exc:
             self._ffmpeg_proc = None
             self.root.after(0, lambda err=str(exc): self._on_render_done(False, err))
@@ -948,16 +1012,61 @@ class ZeitrafferApp:
 
         self.summary_lbl.config(text="Rendere: " + "  |  ".join(parts))
 
-    def _on_render_done(self, success, message):
+    def _on_render_done(self, success, payload, size_mb=None):
         self.is_rendering = False
         self.progress_bar.stop()
         self.progress_bar.pack_forget()
         self.start_btn.config(state="normal", text="Video erstellen (FFmpeg)")
         self._refresh_table()
         if success:
-            messagebox.showinfo("Erfolgreich", message, parent=self.root)
+            self._show_render_saved_popup(payload, size_mb)
         else:
-            messagebox.showerror("FFmpeg-Fehler", message, parent=self.root)
+            messagebox.showerror("FFmpeg-Fehler", payload, parent=self.root)
+
+    def _show_render_saved_popup(self, output_path, size_mb=None):
+        """Zeigt ein Erfolgs-Popup mit Direkt-Button zum Öffnen im Explorer (analog TargetVisionDeLuebs)."""
+        abs_file = os.path.abspath(output_path)
+        folder_path = os.path.dirname(abs_file)
+        size_txt = f" ({size_mb:.1f} MB)" if size_mb is not None else ""
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Video erfolgreich erstellt")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+
+        w, h = 480, 230
+        screen_w, screen_h = dialog.winfo_screenwidth(), dialog.winfo_screenheight()
+        dialog.geometry(f"{w}x{h}+{(screen_w - w) // 2}+{(screen_h - h) // 2}")
+
+        tk.Label(dialog, text="🎬 Zeitraffer-Video fertig!", font=("Arial", 13, "bold"), fg="#2E7D32").pack(pady=(15, 5))
+        tk.Label(dialog, text=f"Datei: {os.path.basename(abs_file)}{size_txt}", font=("Arial", 10, "bold")).pack(pady=(0, 5))
+        tk.Label(dialog, text=f"Speicherort:\n{folder_path}", font=("Arial", 9), fg="#555555", wraplength=440, justify="center").pack(pady=(0, 15))
+
+        def open_folder(e=None):
+            try:
+                if platform.system() == "Windows":
+                    subprocess.Popen(["explorer", "/select,", abs_file])
+                elif platform.system() == "Darwin":
+                    subprocess.Popen(["open", "-R", abs_file])
+                else:
+                    subprocess.Popen(["xdg-open", folder_path])
+            except Exception as exc:
+                messagebox.showerror("Fehler", f"Ordner konnte nicht geöffnet werden:\n{exc}", parent=dialog)
+            dialog.destroy()
+
+        def close_dialog(e=None):
+            dialog.destroy()
+
+        btn_frame = tk.Frame(dialog)
+        btn_frame.pack(pady=5)
+        tk.Button(btn_frame, text="📂 Ordner im Explorer öffnen", command=open_folder, font=("Arial", 10, "bold"), bg="#2196F3", fg="white", width=25, pady=5).pack(side=tk.LEFT, padx=10)
+        tk.Button(btn_frame, text="OK", command=close_dialog, font=("Arial", 10), width=10, pady=5).pack(side=tk.LEFT, padx=10)
+
+        dialog.bind("<Return>", open_folder)
+        dialog.bind("<Escape>", close_dialog)
+        dialog.protocol("WM_DELETE_WINDOW", close_dialog)
+        dialog.grab_set()
+        dialog.focus_force()
 
     def _on_close(self):
         if self.is_rendering and self._ffmpeg_proc is not None:
@@ -989,8 +1098,21 @@ def start_ui(parent_root, labor_app=None):
             data, inner_name = load_match_data(zip_path)
             app.json_path.set(f"{zip_path}  [{inner_name}]")
             app._raw_match_data = data
-            app.offset_var.set("0.0")
-            app.events = group_timeline_events(data.get("timeline", []), 0.0)
+
+            start_zeit = data.get("metadata", {}).get("start_zeit", "")
+            preferred_side = (
+                labor_app.active_camera_var.get()
+                if labor_app and hasattr(labor_app, "active_camera_var")
+                else None
+            )
+            auto_vid = find_matching_video(zip_path, start_zeit, preferred_side=preferred_side))
+            if auto_vid:
+                app.video_path.set(auto_vid)
+                app._open_video_preview(auto_vid)
+
+            offset = calc_offset_seconds(app.video_path.get(), start_zeit)
+            app.offset_var.set(f"{offset:.1f}")
+            app.events = group_timeline_events(data.get("timeline", []), offset)
             app._refresh_table()
         except Exception:
             pass
