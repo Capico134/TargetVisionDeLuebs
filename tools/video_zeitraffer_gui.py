@@ -94,8 +94,8 @@ def calc_offset_seconds(video_path, start_zeit_str):
         return 0.0
 
 
-def group_timeline_events(timeline, offset, merge_tol=0.5):
-    """Fasst Treffer mit gleichem/fast gleichem Zeitstempel zu einem Ereignis zusammen."""
+def group_timeline_events(timeline, offset, merge_tol=0.5, include_match_start=True):
+    """Fasst Treffer mit gleichem/fast gleichem Zeitstempel zusammen und ergänzt optional den Match-Start."""
     sorted_entries = sorted(timeline, key=lambda e: e["t"])
     groups = []
     for entry in sorted_entries:
@@ -107,6 +107,15 @@ def group_timeline_events(timeline, offset, merge_tol=0.5):
             groups.append({"t_match": t, "scores": [score]})
 
     events = []
+    if include_match_start:
+        events.append({
+            "active": True,
+            "t_match": 0.0,
+            "t_video": offset,
+            "source": "Match-Start",
+            "info": "Referenz / Start",
+        })
+
     for g in groups:
         valid_scores = [s for s in g["scores"] if s is not None]
         count = len(g["scores"])
@@ -125,8 +134,11 @@ def group_timeline_events(timeline, offset, merge_tol=0.5):
 
 
 def detect_gap_suggestions(events, threshold_factor=1.75):
-    """Erkennt offensichtliche Lücken anhand des Median-Intervalls und erstellt Vorschläge."""
-    active_times = sorted(e["t_video"] for e in events if e["active"])
+    """Erkennt offensichtliche Lücken anhand des Median-Intervalls (ohne Match-Start) und erstellt Vorschläge."""
+    active_times = sorted(
+        e["t_video"] for e in events
+        if e["active"] and e.get("source") != "Match-Start"
+    )
     if len(active_times) < 2:
         return [], 0.0
 
@@ -253,6 +265,7 @@ class ZeitrafferApp:
         self.current_preview_sec = 0.0
         self._updating_slider = False
         self.is_rendering = False
+        self._ffmpeg_proc = None
 
         self._build_ui()
         self._bind_param_updates()
@@ -308,8 +321,9 @@ class ZeitrafferApp:
         main_pane.add(left_frame, weight=3)
 
         cols = ("active", "time", "window", "orig_gap", "ff_pause", "new_gap", "source", "info")
-        self.tree = ttk.Treeview(left_frame, columns=cols, show="headings", selectmode="browse")
-
+        #self.tree = ttk.Treeview(left_frame, columns=cols, show="headings", selectmode="browse")
+        self.tree = ttk.Treeview(left_frame, columns=cols, show="headings", selectmode="extended")
+        
         headers = {
             "active": ("Aktiv", 45, "center"),
             "time": ("Video-Zeit", 82, "center"),
@@ -324,6 +338,7 @@ class ZeitrafferApp:
             self.tree.heading(c, text=text)
             self.tree.column(c, width=width, anchor=anchor, stretch=(c == "info"))
 
+        self.tree.tag_configure("match_start", background="#E8F4FD")
         self.tree.tag_configure("auto", background="#FFF7D6")
         self.tree.tag_configure("manual", background="#E6F4EA")
         self.tree.tag_configure("oob", background="#FADBD8", foreground="#922B21")
@@ -337,6 +352,7 @@ class ZeitrafferApp:
         self.tree.bind("<Button-1>", self._on_tree_click)
         self.tree.bind("<Double-1>", self._on_tree_double_click)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Delete>", lambda _e: self._delete_selected())  # <--- NEU
 
         btn_bar = ttk.Frame(left_frame)
         btn_bar.pack(fill="x", pady=(6, 0))
@@ -381,7 +397,7 @@ class ZeitrafferApp:
             command=self._calibrate_offset_from_preview
         ).pack(fill="x", pady=(2, 0))
 
-        # --- 4. Zusammenfassung & Start ---
+        # --- 4. Zusammenfassung, Fortschritt & Start ---
         bottom_frame = ttk.Frame(self.root, padding=(8, 4, 8, 8))
         bottom_frame.pack(fill="x")
 
@@ -390,6 +406,8 @@ class ZeitrafferApp:
 
         self.start_btn = ttk.Button(bottom_frame, text="Video erstellen (FFmpeg)", command=self._start_render)
         self.start_btn.pack(side="right", padx=4)
+
+        self.progress_bar = ttk.Progressbar(bottom_frame, mode="determinate", length=200, maximum=100)
 
     def _bind_param_updates(self):
         self.offset_var.trace_add("write", lambda *_: self._apply_offset_change())
@@ -405,7 +423,7 @@ class ZeitrafferApp:
             title="Video auswählen",
             parent=self.root,
             filetypes=[("Video-Dateien", "*.mp4 *.mkv *.avi *.mov"), ("Alle Dateien", "*.*")]
-        )   
+        )
         if not path:
             return
         self.video_path.set(path)
@@ -426,7 +444,7 @@ class ZeitrafferApp:
         try:
             data, inner_name = load_match_data(path)
         except Exception as exc:
-            messagebox.showerror("Fehler beim Laden", f"Konnte Datei nicht lesen:\n{exc}")
+            messagebox.showerror("Fehler beim Laden", f"Konnte Datei nicht lesen:\n{exc}", parent=self.root)
             return
 
         self.json_path.set(f"{path}  [{inner_name}]" if path.lower().endswith(".zip") else path)
@@ -492,7 +510,7 @@ class ZeitrafferApp:
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
 
         ppm_bytes = f"P6 {new_w} {new_h} 255\n".encode("ascii") + rgb.tobytes()
-        self.preview_photo = tk.PhotoImage(data=ppm_bytes)
+        self.preview_photo = tk.PhotoImage(master=self.root, data=ppm_bytes)
         self.preview_label.config(image=self.preview_photo, text="")
 
     def _on_slider_move(self, val):
@@ -505,7 +523,7 @@ class ZeitrafferApp:
 
     def _add_from_preview(self):
         if not self.video_path.get():
-            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.")
+            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.", parent=self.root)
             return
         self.events.append({
             "active": True,
@@ -517,20 +535,21 @@ class ZeitrafferApp:
         self._refresh_table()
 
     def _calibrate_offset_from_preview(self):
-        """Richtet den globalen Offset anhand der aktuellen Vorschau-Position und des gewählten JSON-Treffers aus."""
+        """Richtet den globalen Offset anhand der aktuellen Vorschau-Position und des gewählten Treffers aus."""
         if not self.video_path.get():
-            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.")
+            messagebox.showinfo("Hinweis", "Bitte zuerst ein Video auswählen.", parent=self.root)
             return
         idx = self._get_selected_index()
         if idx is None:
-            messagebox.showinfo("Hinweis", "Bitte zuerst in der Tabelle einen JSON-Treffer anklicken.")
+            messagebox.showinfo("Hinweis", "Bitte zuerst in der Tabelle einen JSON-Treffer oder Match-Start anklicken.", parent=self.root)
             return
         ev = self.events[idx]
         if ev["t_match"] is None:
             messagebox.showinfo(
                 "Hinweis",
                 "Dieser Eintrag hat keinen JSON-Zeitstempel (manuell/Vorschlag).\n"
-                "Bitte einen JSON-Treffer in der Tabelle auswählen."
+                "Bitte einen JSON-Treffer oder Match-Start in der Tabelle auswählen.",
+                parent=self.root
             )
             return
         new_offset = self.current_preview_sec - ev["t_match"]
@@ -602,6 +621,8 @@ class ZeitrafferApp:
                 tag = "inactive"
             elif oob:
                 tag = "oob"
+            elif ev["source"] == "Match-Start":
+                tag = "match_start"
             elif ev["source"] == "Auto-Vorschlag":
                 tag = "auto"
             elif ev["source"] == "Manuell":
@@ -626,6 +647,7 @@ class ZeitrafferApp:
 
         if selected_idx is not None and 0 <= selected_idx < len(self.events):
             self.tree.selection_set(str(selected_idx))
+            self.tree.focus(str(selected_idx))
 
         # Offset-Warnung aktualisieren
         offset_implausible = (self.video_duration is not None and abs(offset) > self.video_duration)
@@ -634,28 +656,32 @@ class ZeitrafferApp:
         else:
             self.offset_warn_lbl.config(text="")
 
-        self._update_summary(vorlauf, dauer, speed, oob_active_count)
+        if not self.is_rendering:
+            self._update_summary(vorlauf, dauer, speed, oob_active_count)
 
     def _update_summary(self, vorlauf, dauer, speed, oob_active_count):
         active = [e for e in self.events if e["active"]]
         merged = build_merged_windows(active, vorlauf, dauer, self.video_duration)
         est = estimate_output_duration(merged, self.video_duration, speed)
 
-        warn_suffix = f"  |  ⚠ {oob_active_count} Treffer außerhalb des Videos!" if oob_active_count > 0 else ""
+        warn_suffix = f"  |  ⚠ {oob_active_count} Einträge außerhalb des Videos!" if oob_active_count > 0 else ""
 
         if self.video_duration and est is not None:
             self.summary_lbl.config(
-                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster)  |  "
+                text=f"Aktive Fenster: {len(merged)} ({len(active)} Einträge)  |  "
                      f"Original: {format_time(self.video_duration)}  →  Geschätzt neu: ~{format_time(est)}{warn_suffix}"
             )
         else:
             self.summary_lbl.config(
-                text=f"Aktive Treffer: {len(active)} ({len(merged)} Echtzeit-Fenster){warn_suffix}"
+                text=f"Aktive Fenster: {len(merged)} ({len(active)} Einträge){warn_suffix}"
             )
 
     def _get_selected_index(self):
         sel = self.tree.selection()
-        return int(sel[0]) if sel else None
+        if not sel:
+            return None
+        focused = self.tree.focus()
+        return int(focused) if focused in sel else int(sel[0])
 
     def _on_tree_click(self, event):
         col = self.tree.identify_column(event.x)
@@ -691,7 +717,7 @@ class ZeitrafferApp:
         try:
             t_vid = parse_time(val)
         except ValueError:
-            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.")
+            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.", parent=self.root)
             return
         self.events.append({
             "active": True,
@@ -718,17 +744,18 @@ class ZeitrafferApp:
         try:
             t_vid = parse_time(val)
         except ValueError:
-            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.")
+            messagebox.showerror("Ungültige Eingabe", "Bitte Format MM:SS.s oder reine Sekunden eingeben.", parent=self.root)
             return
         ev["t_video"] = max(0.0, t_vid)
         ev["t_match"] = None
         self._refresh_table()
 
     def _delete_selected(self):
-        idx = self._get_selected_index()
-        if idx is None:
+        sel = self.tree.selection()
+        if not sel:
             return
-        del self.events[idx]
+        for idx in sorted((int(i) for i in sel), reverse=True):
+            del self.events[idx]
         self._refresh_table()
 
     def _run_gap_detection(self):
@@ -738,14 +765,15 @@ class ZeitrafferApp:
                 f"Keine offensichtliche Lücke gefunden (Median-Abstand: {median_gap:.1f} s)."
                 if median_gap > 0 else "Mindestens 2 aktive Treffer erforderlich."
             )
-            messagebox.showinfo("Lückenanalyse", msg)
+            messagebox.showinfo("Lückenanalyse", msg, parent=self.root)
             return
         self.events.extend(suggestions)
         self._refresh_table()
         messagebox.showinfo(
             "Vorschläge ergänzt",
             f"{len(suggestions)} Lücken-Vorschlag/-Vorschläge hinzugefügt (Basis-Takt: ~{median_gap:.1f} s).\n"
-            "Du kannst sie in der Tabelle anklicken, in der Vorschau prüfen, verschieben oder deaktivieren."
+            "Du kannst sie in der Tabelle anklicken, in der Vorschau prüfen, verschieben oder deaktivieren.",
+            parent=self.root
         )
 
     def _clear_suggestions(self):
@@ -753,7 +781,7 @@ class ZeitrafferApp:
         self._refresh_table()
 
     # -------------------------------------------------------------------------
-    # FFmpeg Rendering (im Hintergrund-Thread)
+    # FFmpeg Rendering mit Live-Fortschritt (im Hintergrund-Thread)
     # -------------------------------------------------------------------------
 
     def _start_render(self):
@@ -761,7 +789,7 @@ class ZeitrafferApp:
             return
         video = self.video_path.get()
         if not video or not os.path.exists(video):
-            messagebox.showwarning("Kein Video", "Bitte zuerst eine Video-Datei auswählen.")
+            messagebox.showwarning("Kein Video", "Bitte zuerst eine Video-Datei auswählen.", parent=self.root)
             return
 
         vorlauf = max(0.0, parse_float(self.vorlauf_var.get(), 2.0))
@@ -774,25 +802,28 @@ class ZeitrafferApp:
 
         if oob_active:
             proceed = messagebox.askyesno(
-                "Treffer außerhalb des Videos",
-                f"{len(oob_active)} von {len(active)} aktiven Treffern liegen außerhalb der Videolänge "
+                "Einträge außerhalb des Videos",
+                f"{len(oob_active)} von {len(active)} aktiven Einträgen liegen außerhalb der Videolänge "
                 f"(rot markiert) und werden ignoriert.\n\n"
-                "Bitte prüfe ggf. zuerst den Offset. Trotzdem rendern?"
+                "Bitte prüfe ggf. zuerst den Offset. Trotzdem rendern?",
+                parent=self.root
             )
             if not proceed:
                 return
 
         if not active:
-            if not messagebox.askyesno("Keine Treffer aktiv", "Keine aktiven Treffer. Komplettes Video beschleunigen?"):
+            if not messagebox.askyesno("Keine Fenster aktiv", "Keine aktiven Einträge. Komplettes Video beschleunigen?", parent=self.root):
                 return
 
         merged = build_merged_windows(active, vorlauf, dauer, self.video_duration)
+        est_duration = estimate_output_duration(merged, self.video_duration, speed)
         filter_script = build_ffmpeg_filter(merged, speed, self.video_duration)
 
         base, ext = os.path.splitext(video)
         default_out = f"{base}_fast_small{ext}"
         output_path = filedialog.asksaveasfilename(
             title="Ausgabevideo speichern unter",
+            parent=self.root,
             initialdir=os.path.dirname(video),
             initialfile=os.path.basename(default_out),
             defaultextension=ext,
@@ -803,15 +834,22 @@ class ZeitrafferApp:
 
         self.is_rendering = True
         self.start_btn.config(state="disabled", text="FFmpeg läuft...")
-        self.summary_lbl.config(text=f"Rendere Video nach {os.path.basename(output_path)} ...")
+        self.summary_lbl.config(text=f"Starte FFmpeg für {os.path.basename(output_path)} ...")
+
+        if est_duration and est_duration > 0:
+            self.progress_bar.config(mode="determinate", value=0)
+        else:
+            self.progress_bar.config(mode="indeterminate")
+            self.progress_bar.start(15)
+        self.progress_bar.pack(side="right", padx=(8, 8))
 
         threading.Thread(
             target=self._run_ffmpeg_thread,
-            args=(video, output_path, filter_script, crf),
+            args=(video, output_path, filter_script, crf, est_duration),
             daemon=True
         ).start()
 
-    def _run_ffmpeg_thread(self, video_path, output_path, filter_script, crf):
+    def _run_ffmpeg_thread(self, video_path, output_path, filter_script, crf, est_duration):
         filter_file = None
         try:
             with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
@@ -826,37 +864,122 @@ class ZeitrafferApp:
                 "-vcodec", "libx264",
                 "-crf", str(crf),
                 "-preset", "fast",
+                "-loglevel", "error",
+                "-progress", "pipe:1",
+                "-nostats",
                 output_path,
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode != 0:
-                raise RuntimeError(result.stderr[-600:] if result.stderr else "Unbekannter FFmpeg-Fehler")
+
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=creationflags,
+            )
+            self._ffmpeg_proc = proc
+
+            # stderr nebenläufig einsammeln, damit der Puffer nie blockiert
+            stderr_chunks = []
+            stderr_thread = threading.Thread(
+                target=lambda: stderr_chunks.append(proc.stderr.read()),
+                daemon=True
+            )
+            stderr_thread.start()
+
+            info = {}
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                info[key] = val.strip()
+                if key == "progress":
+                    frame = info.get("frame", "?")
+                    speed_txt = info.get("speed", "").strip()
+                    out_sec = None
+                    try:
+                        out_sec = int(info.get("out_time_us", "")) / 1_000_000.0
+                    except ValueError:
+                        pass
+
+                    self.root.after(
+                        0,
+                        lambda f=frame, t=out_sec, sp=speed_txt, est=est_duration, done=(val.strip() == "end"):
+                            self._update_render_progress(f, t, sp, est, done)
+                    )
+
+            proc.wait()
+            stderr_thread.join(timeout=2.0)
+            self._ffmpeg_proc = None
+
+            if proc.returncode != 0:
+                err_text = "".join(stderr_chunks).strip()
+                raise RuntimeError(err_text[-600:] if err_text else "Unbekannter FFmpeg-Fehler")
 
             size_mb = os.path.getsize(output_path) / (1024 * 1024)
             self.root.after(0, lambda: self._on_render_done(True, f"Fertig! Gespeichert ({size_mb:.1f} MB): {output_path}"))
         except Exception as exc:
+            self._ffmpeg_proc = None
             self.root.after(0, lambda err=str(exc): self._on_render_done(False, err))
         finally:
             if filter_file and os.path.exists(filter_file):
                 os.remove(filter_file)
 
+    def _update_render_progress(self, frame, out_sec, speed_txt, est_duration, is_done):
+        if not self.is_rendering:
+            return
+
+        parts = [f"Frame {frame}"]
+        if out_sec is not None and out_sec >= 0:
+            if est_duration and est_duration > 0:
+                pct = 100.0 if is_done else min(99.0, (out_sec / est_duration) * 100.0)
+                self.progress_bar.config(value=pct)
+                parts.insert(0, f"{pct:.0f}%")
+                parts.append(f"Zeit {format_time(out_sec)} / ~{format_time(est_duration)}")
+            else:
+                parts.append(f"Zeit {format_time(out_sec)}")
+
+        if speed_txt and speed_txt != "N/A":
+            parts.append(f"Speed {speed_txt}")
+
+        self.summary_lbl.config(text="Rendere: " + "  |  ".join(parts))
+
     def _on_render_done(self, success, message):
         self.is_rendering = False
+        self.progress_bar.stop()
+        self.progress_bar.pack_forget()
         self.start_btn.config(state="normal", text="Video erstellen (FFmpeg)")
         self._refresh_table()
         if success:
-            messagebox.showinfo("Erfolgreich", message)
+            messagebox.showinfo("Erfolgreich", message, parent=self.root)
         else:
-            messagebox.showerror("FFmpeg-Fehler", message)
+            messagebox.showerror("FFmpeg-Fehler", message, parent=self.root)
 
     def _on_close(self):
+        if self.is_rendering and self._ffmpeg_proc is not None:
+            if not messagebox.askyesno(
+                "FFmpeg läuft noch",
+                "Die Videokonvertierung läuft noch. Wirklich abbrechen und schließen?",
+                parent=self.root
+            ):
+                return
+            try:
+                self._ffmpeg_proc.terminate()
+            except Exception:
+                pass
         if self.video_cap is not None:
             self.video_cap.release()
         self.root.destroy()
 
+
 def start_ui(parent_root, labor_app=None):
     """Startet den Video-Zeitraffer als eigenes Fenster aus dem Labor heraus."""
     win = tk.Toplevel(parent_root)
+    win.transient(parent_root)
     app = ZeitrafferApp(win)
 
     # Bonus: Wenn im Labor bereits ein Match-ZIP geladen ist, direkt übernehmen
