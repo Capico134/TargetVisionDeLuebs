@@ -353,20 +353,8 @@ class LaborContext:
             # mit return_details=True die internen Matrizen (raw_diff, color) an!
             # =========================================================================            
             if i == target_idx and len(ref_img.shape) == 3:
-                k = app.blur_kernel_size_var.get()
-                if k > 0 and k % 2 == 1:
-                    live_blur = cv2.GaussianBlur(img, (k, k), 0)
-                    ref_blur = cv2.GaussianBlur(ref_img, (k, k), 0)
-                else:
-                    live_blur = img.copy()
-                    ref_blur = ref_img.copy()
-
-                norm_live = detector.normalize_brightness(ref_blur, live_blur)
-                if dx != 0 or dy != 0:
-                    norm_live = detector._shift_image_exact(norm_live, dx, dy)
-
-                thresh_raw, raw_diff, color_dist, color_multiplier = detector.calculate_raw_diff_mask(
-                    ref_blur, norm_live, side, return_details=True
+                thresh_raw, raw_diff, color_dist, color_multiplier = detector.get_diff_details(
+                    img, side, known_shift=(dx, dy)
                 )
 
             # ---> NEU: Optische Parameter aus dem Detector holen <---
@@ -423,27 +411,20 @@ class LaborContext:
             ctx = self.frame_cache[side][target_idx]
             
             if ctx.raw_diff is None and len(ctx.ref_img.shape) == 3:
-                k = app.blur_kernel_size_var.get()
-                if k > 0 and k % 2 == 1:
-                    live_blur = cv2.GaussianBlur(ctx.orig_img, (k, k), 0)
-                    ref_blur = cv2.GaussianBlur(ctx.ref_img, (k, k), 0)
-                else:
-                    live_blur = ctx.orig_img.copy()
-                    ref_blur = ctx.ref_img.copy()
-
-                norm_live = detector.normalize_brightness(ref_blur, live_blur)
-                cdx, cdy = ctx.shift_vector
-                if cdx != 0 or cdy != 0:
-                    norm_live = detector._shift_image_exact(norm_live, cdx, cdy)
-
-                lazy_thresh, lazy_raw, lazy_cdist, lazy_cmult = detector.calculate_raw_diff_mask(
-                    ref_blur, norm_live, side, return_details=True
+                ctx.thresh_raw, ctx.raw_diff, ctx.color_dist, ctx.color_multiplier = detector.get_diff_details(
+                    ctx.orig_img, side, known_shift=ctx.shift_vector
                 )
-                
-                ctx.raw_diff = lazy_raw
-                ctx.thresh_raw = lazy_thresh
-                ctx.color_dist = lazy_cdist
-                ctx.color_multiplier = lazy_cmult
+                #if cdx != 0 or cdy != 0:
+                #    norm_live = detector._shift_image_exact(norm_live, cdx, cdy)
+                #
+                #lazy_thresh, lazy_raw, lazy_cdist, lazy_cmult = detector.calculate_raw_diff_mask(
+                #    ref_blur, norm_live, side, return_details=True
+                #)
+                #
+                #ctx.raw_diff = lazy_raw
+                #ctx.thresh_raw = lazy_thresh
+                #ctx.color_dist = lazy_cdist
+                #ctx.color_multiplier = lazy_cmult
             
             cached_log = ctx.log_text
             if cached_log:

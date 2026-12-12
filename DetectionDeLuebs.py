@@ -142,6 +142,45 @@ class TargetDetector:
         live_float += diff
         return np.clip(live_float, 0, 255).astype(np.uint8)
 
+    def apply_blur(self, frame):
+        """Wendet den konfigurierten Gauß-Filter an (Single Source of Truth für Referenz & Live)."""
+        k = self.blur_kernel_size
+        if k > 0 and k % 2 == 1:
+            return cv2.GaussianBlur(frame, (k, k), 0)
+        return frame.copy()
+
+    def preprocess_frame(self, frame, side, known_shift=None):
+        """
+        Zentrale Vorverarbeitung: Blur -> Helligkeits-Normalisierung -> Shift.
+        - known_shift=None: Live-Pfad (berechnet Shift ggf. per align_frame_by_shots)
+        - known_shift=(dx, dy): Diagnose-/Cache-Pfad (wendet bekannten Shift exakt an)
+        """
+        reference_bgr = self.ref_left if side == 'left' else self.ref_right
+        current_bgr_blur = self.apply_blur(frame)
+        current_normalized = self.normalize_brightness(reference_bgr, current_bgr_blur)
+
+        if known_shift is not None:
+            dx, dy = known_shift
+            if dx != 0 or dy != 0:
+                current_normalized = self._shift_image_exact(current_normalized, dx, dy)
+            return current_normalized, (dx, dy)
+
+        applied_shift = (0, 0)
+        if self.verschiebungskorrektur:
+            current_normalized, applied_shift = self.align_frame_by_shots(
+                reference_bgr, current_normalized, side
+            )
+        return current_normalized, applied_shift
+
+    def get_diff_details(self, orig_frame, side, known_shift=(0, 0)):
+        """Single Source of Truth für Labor Ansicht 4: Liefert die internen Diff-/Farb-Matrizen."""
+        reference_bgr = self.ref_left if side == 'left' else self.ref_right
+        if reference_bgr is None or orig_frame is None or reference_bgr.shape != orig_frame.shape:
+            return None, None, None, None
+
+        norm_live, _ = self.preprocess_frame(orig_frame, side, known_shift=known_shift)
+        return self.calculate_raw_diff_mask(reference_bgr, norm_live, side, return_details=True)
+
     def calculate_raw_diff_mask(self, reference_bgr, current_normalized, side, return_details=False, return_unfiltered_thresh=False):
         """
         Berechnet das rohe binäre Differenzbild (thresh_raw) 
@@ -839,14 +878,17 @@ class TargetDetector:
                 self.lens_cache[side]['lens_cx'] = lcx
                 self.lens_cache[side]['lens_cy'] = lcy
 
-        k = self.blur_kernel_size
+        #k = self.blur_kernel_size
         
-        # ---> ELA-FIX: Wenn der Blur-Kernel 0 (oder ungültig) ist, 
-        # überspringen wir den Gauß-Filter komplett und nehmen das rohe Bild! <---
-        if k > 0 and k % 2 == 1:
-            bgr_blur = cv2.GaussianBlur(frame, (k, k), 0)
-        else:
-            bgr_blur = frame.copy()
+        ## ---> ELA-FIX: Wenn der Blur-Kernel 0 (oder ungültig) ist, 
+        ## überspringen wir den Gauß-Filter komplett und nehmen das rohe Bild! <---
+        #if k > 0 and k % 2 == 1:
+        #    #bgr_blur = cv2.GaussianBlur(frame, (k, k), 0)
+        #    bgr_blur = self.apply_blur(frame)
+        #else:
+        #    bgr_blur = frame.copy()
+        
+        bgr_blur = self.apply_blur(frame)
         
         if side == 'left': 
             self.ref_left = bgr_blur
@@ -920,25 +962,28 @@ class TargetDetector:
             self.set_reference_image(frame, side)
             return False
         
-        k = self.blur_kernel_size
-        if k > 0 and k % 2 == 1:
-            current_bgr_blur = cv2.GaussianBlur(frame, (k, k), 0) 
-        else:
-            current_bgr_blur = frame.copy()
-            
-        # 1. Helligkeit anpassen
-        current_normalized = self.normalize_brightness(reference_bgr, current_bgr_blur)
+        #k = self.blur_kernel_size
+        #if k > 0 and k % 2 == 1:
+        #    current_bgr_blur = cv2.GaussianBlur(frame, (k, k), 0) 
+        #else:
+        #    current_bgr_blur = frame.copy()
+        #    
+        ## 1. Helligkeit anpassen
+        #current_normalized = self.normalize_brightness(reference_bgr, current_bgr_blur)
+        #
+        ## =========================================================================
+        ## --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR (SCHRITT 1) ---
+        ## Korrigiert die Bildposition anhand der alten Treffer-Landmarks
+        ## =========================================================================
+        #applied_shift = (0, 0)
+        #if self.verschiebungskorrektur:
+        #    current_normalized, applied_shift = self.align_frame_by_shots(
+        #        reference_bgr, current_normalized, side
+        #    )
+        # =========================================================================
 
-        # =========================================================================
-        # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR (SCHRITT 1) ---
-        # Korrigiert die Bildposition anhand der alten Treffer-Landmarks
-        # =========================================================================
-        applied_shift = (0, 0)
-        if self.verschiebungskorrektur:
-            current_normalized, applied_shift = self.align_frame_by_shots(
-                reference_bgr, current_normalized, side
-            )
-        # =========================================================================
+        # 1. Vorverarbeitung (Blur -> Helligkeit -> optionale Verschiebungskorrektur)
+        current_normalized, applied_shift = self.preprocess_frame(frame, side)
 
         # SCHRITT 2: Rohes Diff-Bild (mit und ohne Farb-Bonus) erzeugen
         thresh_raw, thresh_raw_unfiltered = self.calculate_raw_diff_mask(
