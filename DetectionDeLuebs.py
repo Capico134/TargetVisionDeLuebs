@@ -184,6 +184,10 @@ class TargetDetector:
             if farb_bonus_kurve != 1.0:
                 multiplier = multiplier ** farb_bonus_kurve
 
+            # Dunkles Rauschen (fast schwarz) darf durch die Division keinen künstlichen Farbbonus bekommen
+            brightness_gate = np.clip((live_sum[:, :, 0] - 30.0) / 60.0, 0.0, 1.0)
+            multiplier = multiplier * brightness_gate
+
             color_multiplier = multiplier 
             diff_gray = np.clip(diff_gray.astype(np.float32) * multiplier, 0, 255).astype(np.uint8)
 

@@ -75,6 +75,9 @@ class TargetTracker:
         self.last_raw_frame_l = None  # <--- NEU: Ungecropptes Original Links
         self.last_raw_frame_r = None  # <--- NEU: Ungecropptes Original Rechts
         
+        self.still_stack_size = 6
+        self.still_buffers = {'left': [], 'right': []}
+        
         self.calib_feedback_left = None
         self.calib_feedback_right = None
         
@@ -307,7 +310,25 @@ class TargetTracker:
         if dx == 0 and dy == 0:
             return frame
         return self.detector._shift_image_exact(frame, dx, dy)
+    
+    def _collect_still_frame(self, side, frame, still_counter, stillness_frames):
+        """Sammelt nur die letzten N Frames am Ende der Ruhephase (schont RAM & CPU)."""
+        if still_counter > max(0, stillness_frames - self.still_stack_size):
+            self.still_buffers[side].append(frame.copy())
 
+    def _get_stacked_frame(self, side, fallback_frame):
+        """Mittelt die gesammelten Ruhe-Frames (Temporal Averaging) gegen Rauschen & Flackern."""
+        buf = self.still_buffers.get(side, [])
+        valid = [f for f in buf if f.shape == fallback_frame.shape]
+        buf.clear()
+        if len(valid) <= 1:
+            return fallback_frame
+
+        acc = np.zeros_like(fallback_frame, dtype=np.float32)
+        for f in valid:
+            acc += f
+        return np.clip((acc / len(valid)) + 0.5, 0, 255).astype(np.uint8)
+    
     def process_camera(self, frame, state):
         if frame is None: return
 
@@ -334,8 +355,9 @@ class TargetTracker:
                 
             bg_visible, bg_percent = state.is_background_visible(frame)
             
+            # --- Im Startup-Check (if not state.is_initialized:) ---
             if bg_visible:
-                # Wir sind im Warte-Modus (geparkt). 
+                self.still_buffers[state.side].clear()
                 if not getattr(state, '_is_waiting', False):
                     self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
                     self.log(state.side, "Status: Keine Scheibe vorhanden (Warte auf Einfahren).")
@@ -343,28 +365,29 @@ class TargetTracker:
                 state.target_present = False
                 return 
             else:
-                # ---> ELA FIX: Warten, bis die Scheibe wirklich STEHT! <---
                 if self.ausloeser_durch_erschuetterung:
                     has_motion = state.check_motion(frame)
                     if has_motion:
                         state.still_counter = 0
+                        self.still_buffers[state.side].clear()
                         if not getattr(state, '_startup_moving', False):
                             self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
                             state._startup_moving = True
                         return
                     else:
                         state.still_counter += 1
+                        self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
                         if state.still_counter < state.stillness_frames:
-                            return # Noch nicht stabil genug! (Wir warten auf echte Ruhe)
-                
-                # Die Scheibe ist komplett da UND steht still!
+                            return
+
                 self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
                 self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
                 state.target_present = True
                 state._is_waiting = False 
                 state._startup_moving = False
                 
-                feedback = self.detector.set_reference_image(frame, state.side)
+                clean_ref = self._get_stacked_frame(state.side, frame)
+                feedback = self.detector.set_reference_image(clean_ref, state.side)
                 if feedback:
                     if state.side == 'left': 
                         self.calib_feedback_left = feedback
@@ -384,16 +407,19 @@ class TargetTracker:
                     self.log(state.side, "Bewegung (Erschütterung/Fahrt) gestartet.", True)
                 state.is_moving = True
                 state.still_counter = 0
+                self.still_buffers[state.side].clear()
             else:
                 if state.is_moving:
                     state.still_counter += 1
+                    self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
                     if state.still_counter >= state.stillness_frames:
                         state.is_moving = False
                         self.log(state.side, "Bewegung beendet (Bild stabil).")
                         
-                        shot_found = self.detector.check_background_and_evaluate(frame, state) 
+                        clean_frame = self._get_stacked_frame(state.side, frame)
+                        shot_found = self.detector.check_background_and_evaluate(clean_frame, state) 
                         if shot_found: 
-                            zoom_frame = self._get_shifted_frame(frame, state.side)
+                            zoom_frame = self._get_shifted_frame(clean_frame, state.side)
                             self.renderer.trigger_zoom(state.side, zoom_frame)
                             self.flush_camera_buffers(2) 
                         self.log(state.side, "-" * 60)
