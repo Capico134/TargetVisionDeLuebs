@@ -379,6 +379,10 @@ class TargetTracker:
                         self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
                         if state.still_counter < state.stillness_frames:
                             return
+                else:
+                    self.still_buffers[state.side].append(frame.copy())
+                    if len(self.still_buffers[state.side]) < self.still_stack_size:
+                        return
 
                 self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
                 self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
@@ -429,15 +433,19 @@ class TargetTracker:
                 state.last_scan_time = current_time
                 
                 shot_found = self.detector.check_background_and_evaluate(frame, state)
-                if shot_found: 
-                    # ---> ELA FIX: Zoom-Bild ebenfalls verschieben! <---
-                    dx, dy = self.detector.last_shift.get(state.side, (0, 0))
-                    if dx != 0 or dy != 0:
-                        zoom_frame = self.detector._shift_image_exact(frame, dx, dy)
-                    else:
-                        zoom_frame = frame
+                if shot_found:
+                    zoom_frame = self._get_shifted_frame(frame, state.side)
                     self.renderer.trigger_zoom(state.side, zoom_frame)
                     self.flush_camera_buffers(2)
+                #if shot_found: 
+                #    # ---> ELA FIX: Zoom-Bild ebenfalls verschieben! <---
+                #    dx, dy = self.detector.last_shift.get(state.side, (0, 0))
+                #    if dx != 0 or dy != 0:
+                #        zoom_frame = self.detector._shift_image_exact(frame, dx, dy)
+                #    else:
+                #        zoom_frame = frame
+                #    self.renderer.trigger_zoom(state.side, zoom_frame)
+                #    self.flush_camera_buffers(2)
 
         ## ---> ELA FIX: Hat die Engine die Scheibe gerade in diesem Moment neu erkannt? <---
         #if state.target_present and not war_vorher_da:
@@ -614,6 +622,8 @@ class TargetTracker:
     
     def execute_manual_reset(self, side, frame_l, frame_r):
         """Leitet den Reset inkl. aktueller Bilder an den StateManager weiter."""
+        if side in self.still_buffers:
+            self.still_buffers[side].clear()
         if hasattr(self.dm, 'clear_debug_images'):
             self.dm.clear_debug_images(side)
             
