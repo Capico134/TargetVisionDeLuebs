@@ -53,7 +53,7 @@ class TargetVisionRenderer:
     def refresh_settings(self):
         """Holt sich frische Anzeige-Parameter aus der Config"""
         config = self.tracker.config
-        self.darstellung_ohne_weissabgleich = config.getboolean('Anzeige', 'darstellung_ohne_weissabgleich', fallback=True)
+        #self.darstellung_ohne_weissabgleich = config.getboolean('Anzeige', 'darstellung_ohne_weissabgleich', fallback=True)
         self.ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.serien_gruppierung = config.getint('Anzeige', 'serien_gruppierung', fallback=0)
         self.linsen_verzerrung_links = config.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0)
@@ -123,11 +123,11 @@ class TargetVisionRenderer:
         if side == 'right' or side == 'SYSTEM':
             self.msg_right = text
 
-    def enhance_color_for_display(self, frame):
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV).astype(np.float32)
-        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.5, 0, 255) 
-        hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.1, 0, 255) 
-        return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    #def enhance_color_for_display(self, frame):
+    #    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV).astype(np.float32)
+    #    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.5, 0, 255) 
+    #    hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.1, 0, 255) 
+    #    return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
 
 #    def _draw_series_text(self, view, side, side_shots, start_x, frame_w, total_h):
 #        if not self.ringwertung_aktiv or not side_shots:
@@ -382,22 +382,31 @@ class TargetVisionRenderer:
             self.btn_edit_right_coords = (ex1, ey1, ex2, ey2) 
             self.btn_center_right_coords = (cx1, cy1, cx2, cy2)
 
+    #def update_gui(self, frame_l, frame_r, blink_state):
+    #    def prepare_disp(f, use_cam):
+    #        if not use_cam or f is None: return f
+    #        #if self.darstellung_ohne_weissabgleich:
+    #        #    return self.enhance_color_for_display(f)
+    #        return f
+    #
+    #    disp_l_live = prepare_disp(frame_l, self.tracker.nutze_kamera_links)
+    #    disp_r_live = prepare_disp(frame_r, self.tracker.nutze_kamera_rechts)
+    #    
+    #    anim_l = self.zoom_animation.get('left')
+    #    disp_l_frozen = prepare_disp(anim_l['frozen_frame'], self.tracker.nutze_kamera_links) if (anim_l and anim_l.get('frozen_frame') is not None) else disp_l_live
+    #        
+    #    anim_r = self.zoom_animation.get('right')
+    #    disp_r_frozen = prepare_disp(anim_r['frozen_frame'], self.tracker.nutze_kamera_rechts) if (anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
+    
     def update_gui(self, frame_l, frame_r, blink_state):
-        def prepare_disp(f, use_cam):
-            if not use_cam or f is None: return f
-            if self.darstellung_ohne_weissabgleich:
-                return self.enhance_color_for_display(f)
-            return f
-
-        disp_l_live = prepare_disp(frame_l, self.tracker.nutze_kamera_links)
-        disp_r_live = prepare_disp(frame_r, self.tracker.nutze_kamera_rechts)
+        disp_l_live = frame_l if self.tracker.nutze_kamera_links else None
+        disp_r_live = frame_r if self.tracker.nutze_kamera_rechts else None
         
         anim_l = self.zoom_animation.get('left')
-        disp_l_frozen = prepare_disp(anim_l['frozen_frame'], self.tracker.nutze_kamera_links) if (anim_l and anim_l.get('frozen_frame') is not None) else disp_l_live
+        disp_l_frozen = anim_l['frozen_frame'] if (self.tracker.nutze_kamera_links and anim_l and anim_l.get('frozen_frame') is not None) else disp_l_live
             
         anim_r = self.zoom_animation.get('right')
-        disp_r_frozen = prepare_disp(anim_r['frozen_frame'], self.tracker.nutze_kamera_rechts) if (anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
-            
+        disp_r_frozen = anim_r['frozen_frame'] if (self.tracker.nutze_kamera_rechts and anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
         frames_to_stack = []
         
         ref_h, ref_w = 480, 640

@@ -378,8 +378,6 @@ cut_right = 0
 # fenster_skalierung = 1.0
 # Kiosk-Modus für den Schießstand (yes/no)
 vollbild = no
-# Hübscht das Bild für das Auge auf (mehr Farbe/Kontrast), ohne die Erkennung zu beeinflussen
-darstellung_ohne_weissabgleich = yes
 # Fasst die Ringwertung im Live-Bild in Serien zusammen (z.B. 3 für 3er-Serien). 
 # Bei 0 ist das Feature deaktiviert.
 serien_gruppierung = 3
@@ -676,6 +674,11 @@ export_pfad = savegames/wmshot_export
             self.update_ini_value('Anzeige', 'live_stream_fps', '10')
             needs_reload = True
 
+        
+        if config.has_option('Anzeige', 'darstellung_ohne_weissabgleich'):
+            print("🔧 Führe Auto-Patch aus: Entferne obsoleten Parameter 'darstellung_ohne_weissabgleich'...")
+            self.remove_ini_value('Anzeige', 'darstellung_ohne_weissabgleich')
+            needs_reload = True
 
         #if not config.has_option('Kameras', 'kamera_backend'):
         #    print("🔧 Führe Auto-Patch aus: Füge 'kamera_backend = DSHOW' hinzu...")

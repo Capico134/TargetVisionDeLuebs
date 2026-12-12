@@ -79,7 +79,7 @@ PARAMETER_LEXIKON = {
     "gesamt_anteil_am_200score": "Gewichtung: Bestimmt, wie stark das rohe, ungefilterte Diff-Bild gegenüber dem neu gestanzten Loch bei der mathematischen Punktebewertung (0-200 Score) gewichtet wird.",
     #"poll_ms": "Bildwiederholrate (Haupttakt) in Millisekunden. 33 ms entspricht ca. 30 FPS. Niedrigere Werte (schneller) belasten die CPU stärker.",
     "stillness_frames": "Wie viele Frames am Stück absolute Ruhe herrschen muss, damit das Bild nach einer Erschütterung wieder als 'stabil' gilt.",
-    "darstellung_ohne_weissabgleich": "Hübscht das Live-Bild für das menschliche Auge auf (mehr Farbe/Kontrast), ohne die eigentliche Erkennung im Hintergrund zu verfälschen.",
+    #"darstellung_ohne_weissabgleich": "Hübscht das Live-Bild für das menschliche Auge auf (mehr Farbe/Kontrast), ohne die eigentliche Erkennung im Hintergrund zu verfälschen.",
     #"debug_alle_bilder_speichern": "Speichert bei JEDEM erkannten Treffer die rohen und gefilterten Bilder im debug_bilder-Ordner ab. Ausschließlich für Entwicklungszwecke!",
     # ---> NEU: Die ausgelagerten Magic Numbers für die Tooltips <---
     "abriss_max_edge_percent": "Abrisskanten-Limit: Eine erkannte Papierkante muss kürzer als dieser prozentuale Anteil des Vollkreis-Umfangs sein (z.B. 0.75 = 75%), um als echter Riss und nicht als geschlossenes Loch (Donut) zu gelten.",

@@ -5,6 +5,7 @@ import cv2
 import threading
 import time
 import numpy as np
+import urllib.request
 
 # Optionale Imports für Window-Capture (mss) und Hidden-Window-Capture (win32)
 try:
@@ -104,6 +105,9 @@ class AsyncCamera:
         self.actual_codec = "Unbekannt"
         self.playback_paused = False
         self.backend = None
+        self.is_http_mjpeg = False
+        self.mjpeg_stream = None
+        self._mjpeg_buf = b""
 
     def toggle_pause(self):
         """Pausiert oder startet die Wiedergabe einer lokalen Videodatei."""
@@ -267,7 +271,36 @@ class AsyncCamera:
                     win32gui.ReleaseDC(hwnd, hwndDC)
                 except Exception:
                     pass
+    def _read_next_mjpeg_frame(self):
+        """Liest das nächste vollständige JPEG aus einem HTTP-MJPEG-Stream (Flask, ustreamer, etc.)."""
+        if self.mjpeg_stream is None:
+            return None
 
+        while self.running or self.latest_frame is None:
+            chunk = self.mjpeg_stream.read(4096)
+            if not chunk:
+                return None
+            self._mjpeg_buf += chunk
+
+            # Schutz gegen RAM-Wachstum bei kaputtem Stream
+            if len(self._mjpeg_buf) > 5 * 1024 * 1024:
+                self._mjpeg_buf = b""
+                continue
+
+            start_idx = self._mjpeg_buf.find(b'\xff\xd8')
+            if start_idx == -1:
+                continue
+
+            end_idx = self._mjpeg_buf.find(b'\xff\xd9', start_idx + 2)
+            if end_idx != -1:
+                jpg_bytes = self._mjpeg_buf[start_idx:end_idx + 2]
+                self._mjpeg_buf = self._mjpeg_buf[end_idx + 2:]
+                arr = np.frombuffer(jpg_bytes, dtype=np.uint8)
+                frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if frame is not None:
+                    return frame
+        return None
+    
     def start(self):
         """Öffnet die Kamera anhand der dynamischen Vorgaben aus der config.ini"""
         if self.is_window_capture:
@@ -317,7 +350,34 @@ class AsyncCamera:
             self.thread = threading.Thread(target=self._update, daemon=True)
             self.thread.start()
             return True
+        
+        # --- Nativer HTTP-MJPEG-Reader (Flask, ustreamer auf Pi 4, etc.) ---
+        if self.is_stream_or_file and isinstance(self.cam_index, str) and self.cam_index.lower().startswith(("http://", "https://")):
+            try:
+                resp = urllib.request.urlopen(self.cam_index, timeout=5)
+                ctype = resp.headers.get("Content-Type", "").lower()
+                if "multipart/x-mixed-replace" in ctype:
+                    self.mjpeg_stream = resp
+                    self._mjpeg_buf = b""
+                    first_frame = self._read_next_mjpeg_frame()
+                    if first_frame is not None:
+                        first_frame = self._post_process_frame(first_frame, apply_crop=True)
+                        self.actual_h, self.actual_w = first_frame.shape[:2]
+                        self.latest_frame = first_frame
+                        self.new_frame_available = True
+                        self.actual_codec = "MJPEG"
+                        self.actual_fps = self.fps_target if self.fps_target > 0 else 30
+                        self.is_http_mjpeg = True
 
+                        self.log("SYSTEM", f"Kamera {self.name} (HTTP-MJPEG) -> {self.actual_w}x{self.actual_h} | Codec: MJPEG", True)
+                        self.running = True
+                        self.thread = threading.Thread(target=self._update, daemon=True)
+                        self.thread.start()
+                        return True
+                resp.close()
+            except Exception:
+                pass
+        
         # --- Reguläre Kamera- / Stream- / Datei-Initialisierung ---
         if self.is_stream_or_file:
             backends_to_try = [cv2.CAP_ANY]
@@ -469,6 +529,34 @@ class AsyncCamera:
                         time.sleep(frame_delay - elapsed)
             return
 
+        if self.is_http_mjpeg:
+            while self.running:
+                try:
+                    frame = self._read_next_mjpeg_frame()
+                    if frame is not None and self.running:
+                        frame = self._post_process_frame(frame, apply_crop=True)
+                        with self.lock:
+                            self.latest_frame = frame
+                            self.new_frame_available = True
+                    elif self.running:
+                        # Stream kurz abgerissen -> sanfter Reconnect (wichtig für Pi 4 / WLAN)
+                        if self.mjpeg_stream:
+                            try: self.mjpeg_stream.close()
+                            except Exception: pass
+                        self.mjpeg_stream = None
+                        self._mjpeg_buf = b""
+                        time.sleep(0.5)
+                        if self.running:
+                            self.mjpeg_stream = urllib.request.urlopen(self.cam_index, timeout=5)
+                except Exception:
+                    if self.mjpeg_stream:
+                        try: self.mjpeg_stream.close()
+                        except Exception: pass
+                    self.mjpeg_stream = None
+                    self._mjpeg_buf = b""
+                    time.sleep(0.5)
+            return
+
         # --- Reguläre Schleife für VideoCapture (USB, MP4, RTSP) ---
         file_delay = 0.0
         if self.is_local_file:
@@ -518,3 +606,9 @@ class AsyncCamera:
                 self.cap.release()
             except Exception:
                 pass
+        if self.mjpeg_stream:
+            try:
+                self.mjpeg_stream.close()
+            except Exception:
+                pass
+            self.mjpeg_stream = None        
