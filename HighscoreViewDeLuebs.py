@@ -756,6 +756,43 @@ class HighscoreViewer:
         # Startet das Labor völlig autark und übergibt direkt den ZIP-Pfad
         subprocess.Popen(["python", "LaborDeLuebs.py", zip_path])
 
+    def _get_zip_optics(self, zipf, config, side, targets, aktive_scheibe):
+        """ELAK: Holt alle Entzerrungs-Parameter (inkl. realer Bildgröße aus dem ZIP) für eine Seite."""
+        seite_de = "links" if side == 'left' else "rechts"
+        px_x = config.getfloat('Kameras', f'px_pro_mm_x_{seite_de}', fallback=5.0)
+        px_y = config.getfloat('Kameras', f'px_pro_mm_y_{seite_de}', fallback=5.0)
+        korr = config.getfloat('Kameras', f'linsen_verzerrung_{seite_de}', fallback=0.0)
+        korr_r4 = config.getfloat('Kameras', f'linsen_verzerrung_{seite_de}_r4', fallback=0.0)
+        cfg_limit = config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_de}', fallback=0.0)
+
+        # Bildgröße (h, w) aus dem ZIP-Header lesen
+        frame_shape = None
+        names = zipf.namelist()
+        candidates = [
+            f"debug_bilder/referenz_{side}.png",
+            f"debug_bilder/referenz_{side}.jpg",
+            f"debug_bilder/letzte_aufnahme_{side}.png",
+            f"debug_bilder/letzte_aufnahme_{side}.jpg",
+            f"debug_bilder/cumulative_orig_{side}.png",
+            f"debug_bilder/cumulative_orig_{side}.jpg",
+        ]
+        origs = sorted(f for f in names if f.startswith("debug_bilder/Schuss_") and f.endswith("_orig.png") and f"_{side}_" in f)
+        if origs:
+            candidates.append(origs[-1])
+
+        for fname in candidates:
+            if fname in names:
+                try:
+                    with Image.open(io.BytesIO(zipf.read(fname))) as im:
+                        frame_shape = (im.height, im.width)
+                        break
+                except Exception:
+                    pass
+
+        lens_cx, lens_cy = Helfer.get_optical_center_from_frame(config, side, frame_shape)
+        r_limit = Helfer.get_r_limit(targets, aktive_scheibe, cfg_limit)
+        return lens_cx, lens_cy, px_x, px_y, korr, korr_r4, r_limit
+
     def export_to_wmshot(self):
         """Generiert eine Standard-CSV-Datei für den WM-Shot Import inkl. Startnummern-Korrektur-Dialog."""
         selected = self.tree.selection()
@@ -933,67 +970,66 @@ class HighscoreViewer:
                     except KeyError:
                         pass
                         
-                    # Config auslesen
-                    px_x_l = config.getfloat('Kameras', 'px_pro_mm_x_links', fallback=5.0)
-                    px_y_l = config.getfloat('Kameras', 'px_pro_mm_y_links', fallback=5.0)
-                    px_x_r = config.getfloat('Kameras', 'px_pro_mm_x_rechts', fallback=5.0)
-                    px_y_r = config.getfloat('Kameras', 'px_pro_mm_y_rechts', fallback=5.0)
-                    
-                    korrektur_l = config.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0)
-                    korr_r4_l = config.getfloat('Kameras', 'linsen_verzerrung_links_r4', fallback=0.0)
-                    korrektur_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts', fallback=0.0)
-                    korr_r4_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts_r4', fallback=0.0)
-                    
-                    def get_zip_frame_shape(side_name):
-                        """Liest (h, w) blitzschnell aus dem Bild-Header im ZIP (Fallback: None)."""
-                        candidates = [
-                            f"debug_bilder/referenz_{side_name}.png",
-                            f"debug_bilder/referenz_{side_name}.jpg",
-                            f"debug_bilder/letzte_aufnahme_{side_name}.png",
-                            f"debug_bilder/letzte_aufnahme_{side_name}.jpg",
-                            f"debug_bilder/cumulative_orig_{side_name}.png",
-                            f"debug_bilder/cumulative_orig_{side_name}.jpg",
-                        ]
-                        origs = sorted([
-                            f for f in zipf.namelist()
-                            if f.startswith("debug_bilder/Schuss_") and f.endswith("_orig.png") and f"_{side_name}_" in f
-                        ])
-                        if origs:
-                            candidates.append(origs[-1])
-
-                        for fname in candidates:
-                            if fname in zipf.namelist():
-                                try:
-                                    with Image.open(io.BytesIO(zipf.read(fname))) as im:
-                                        return (im.height, im.width)  # WICHTIG: (h, w) wie bei OpenCV!
-                                except Exception:
-                                    pass
-                        return None
-
-                    lens_cx_l, lens_cy_l = Helfer.get_optical_center_from_frame(config, 'left', get_zip_frame_shape('left'))
-                    lens_cx_r, lens_cy_r = Helfer.get_optical_center_from_frame(config, 'right', get_zip_frame_shape('right'))
+                    ## Config auslesen
+                    #px_x_l = config.getfloat('Kameras', 'px_pro_mm_x_links', fallback=5.0)
+                    #px_y_l = config.getfloat('Kameras', 'px_pro_mm_y_links', fallback=5.0)
+                    #px_x_r = config.getfloat('Kameras', 'px_pro_mm_x_rechts', fallback=5.0)
+                    #px_y_r = config.getfloat('Kameras', 'px_pro_mm_y_rechts', fallback=5.0)
+                    #
+                    #korrektur_l = config.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0)
+                    #korr_r4_l = config.getfloat('Kameras', 'linsen_verzerrung_links_r4', fallback=0.0)
+                    #korrektur_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts', fallback=0.0)
+                    #korr_r4_r = config.getfloat('Kameras', 'linsen_verzerrung_rechts_r4', fallback=0.0)
+                    #
+                    #def get_zip_frame_shape(side_name):
+                    #    """Liest (h, w) blitzschnell aus dem Bild-Header im ZIP (Fallback: None)."""
+                    #    candidates = [
+                    #        f"debug_bilder/referenz_{side_name}.png",
+                    #        f"debug_bilder/referenz_{side_name}.jpg",
+                    #        f"debug_bilder/letzte_aufnahme_{side_name}.png",
+                    #        f"debug_bilder/letzte_aufnahme_{side_name}.jpg",
+                    #        f"debug_bilder/cumulative_orig_{side_name}.png",
+                    #        f"debug_bilder/cumulative_orig_{side_name}.jpg",
+                    #    ]
+                    #    origs = sorted([
+                    #        f for f in zipf.namelist()
+                    #        if f.startswith("debug_bilder/Schuss_") and f.endswith("_orig.png") and f"_{side_name}_" in f
+                    #    ])
+                    #    if origs:
+                    #        candidates.append(origs[-1])
+                    #
+                    #    for fname in candidates:
+                    #        if fname in zipf.namelist():
+                    #            try:
+                    #                with Image.open(io.BytesIO(zipf.read(fname))) as im:
+                    #                    return (im.height, im.width)  # WICHTIG: (h, w) wie bei OpenCV!
+                    #            except Exception:
+                    #                pass
+                    #    return None
+                    #
+                    #lens_cx_l, lens_cy_l = Helfer.get_optical_center_from_frame(config, 'left', get_zip_frame_shape('left'))
+                    #lens_cx_r, lens_cy_r = Helfer.get_optical_center_from_frame(config, 'right', get_zip_frame_shape('right'))
                     
                     disziplin = "0180"
                     aktive_scheibe = config.get('Zielscheibe', 'aktive_scheibe', fallback='Laufende_Scheibe_10m')
                     targets = {}
-                    
                     try:
                         targets = json.loads(zipf.read("zielscheiben.json").decode('utf-8'))
-                        if aktive_scheibe in targets:
-                            disziplin = targets[aktive_scheibe].get('dsb_disziplin', "0180")
                     except KeyError:
                         try:
                             with open("zielscheiben.json", "r", encoding="utf-8") as tf:
                                 targets = json.load(tf)
-                                if aktive_scheibe in targets:
-                                    disziplin = targets[aktive_scheibe].get('dsb_disziplin', "0180")
                         except Exception:
                             pass
-                            
-                    limit_l = config.getfloat('Kameras', 'linsen_verzerrung_limit_links', fallback=0.0)
-                    limit_r = config.getfloat('Kameras', 'linsen_verzerrung_limit_rechts', fallback=0.0)
-                    r_limit_l = Helfer.get_r_limit(targets, aktive_scheibe, limit_l)
-                    r_limit_r = Helfer.get_r_limit(targets, aktive_scheibe, limit_r)
+                    if aktive_scheibe in targets:
+                        disziplin = targets[aktive_scheibe].get('dsb_disziplin', "0180")
+
+                    lens_cx_l, lens_cy_l, px_x_l, px_y_l, korrektur_l, korr_r4_l, r_limit_l = self._get_zip_optics(
+                        zipf, config, 'left', targets, aktive_scheibe
+                    )
+                    lens_cx_r, lens_cy_r, px_x_r, px_y_r, korrektur_r, korr_r4_r, r_limit_r = self._get_zip_optics(
+                        zipf, config, 'right', targets, aktive_scheibe
+                    )
                     
                     center_l = meta.get('center_l', [0, 0])
                     center_r = meta.get('center_r', [0, 0])
@@ -1128,16 +1164,11 @@ class HighscoreViewer:
                 except KeyError:
                     pass
                 
-                # ---> NEU: Umrechnungsfaktoren (px -> mm) auslesen <---
-                px_x_l, px_y_l = 5.0, 5.8
-                px_x_r, px_y_r = 5.0, 5.8
-                
-                if config.has_section('Kameras'):
-                    cam_sec = config['Kameras']
-                    px_x_l = cam_sec.getfloat('px_pro_mm_x_links', fallback=5.0)
-                    px_y_l = cam_sec.getfloat('px_pro_mm_y_links', fallback=5.8)
-                    px_x_r = cam_sec.getfloat('px_pro_mm_x_rechts', fallback=5.0)
-                    px_y_r = cam_sec.getfloat('px_pro_mm_y_rechts', fallback=5.8)
+                aktive_scheibe = config.get('Zielscheibe', 'aktive_scheibe', fallback='Laufende_Scheibe_10m')
+                try:
+                    targets = json.loads(zipf.read("zielscheiben.json").decode('utf-8'))
+                except KeyError:
+                    targets = DateiManager().load_targets()
 
                 # --- HEADER & ALLE METADATEN ---
                 info_lines.append(f"=== DETAIL-REPORT FÜR MATCH {match_id:06d} ===")
@@ -1186,24 +1217,25 @@ class HighscoreViewer:
                 
                 def build_side_table(hits, side_name):
                     if not hits: return
-                    
-                    # Achsen und Zentren je nach Seite zuweisen
-                    if side_name == "LINKS":
-                        cx, cy = center_l[0], center_l[1]
-                        px_x, px_y = px_x_l, px_y_l
-                    else:
-                        cx, cy = center_r[0], center_r[1]
-                        px_x, px_y = px_x_r, px_y_r
 
-                    # ---> NEU: Dezimalstellen laden <---
+                    side_key = 'left' if side_name == "LINKS" else 'right'
+                    center = (center_l if side_key == 'left' else center_r) or [0, 0]
+                    cx, cy = center[0], center[1]
+
+                    lens_cx, lens_cy, px_x, px_y, korr, korr_r4, r_limit = self._get_zip_optics(
+                        zipf, config, side_key, targets, aktive_scheibe
+                    )
+                    true_null_x, true_null_y = Helfer.undistort_point_mm(
+                        cx, cy, lens_cx, lens_cy, px_x, px_y, korr, korr_r4, r_limit
+                    )
+
                     decimals = config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
 
-                    # Tabellenkopf (mit Info zur Umrechnung)
                     info_lines.append(f"TREFFER-TIMELINE: {side_name} (Zentrum X:{cx}/Y:{cy} | px/mm X:{px_x}/Y:{px_y})")
                     header = f"{'Nr':>4} | {'Zeit':>8} | {'Ringe':>6} | {'X-Pos':>7} | {'Y-Pos':>7} | {'X (mm)':>8} | {'Y (mm)':>8} | {'Fläche':>8}"
                     info_lines.append(header)
                     info_lines.append("-" * len(header))
-                    
+
                     summe = 0.0
                     for i, hit in enumerate(hits):
                         t_rel = hit.get('t', 0.0) - first_t
@@ -1211,16 +1243,17 @@ class HighscoreViewer:
                         x, y = hit.get('x', 0), hit.get('y', 0)
                         area = hit.get('a', hit.get('area', 0.0))
                         summe += ringe
-                        
-                        x_mm = (x - cx) / px_x if px_x != 0 else 0.0
-                        y_mm = (cy - y) / px_y if px_y != 0 else 0.0
-                        
-                        # ---> DER FIX: Format-String für die Tabelle <---
+
+                        true_shot_x, true_shot_y = Helfer.undistort_point_mm(
+                            x, y, lens_cx, lens_cy, px_x, px_y, korr, korr_r4, r_limit
+                        )
+                        x_mm = true_shot_x - true_null_x
+                        y_mm = true_null_y - true_shot_y  # Oben = positiv (wie bisher im Text-Log)
+
                         ring_str = f"{ringe:.{decimals}f}"
                         info_lines.append(f"{i+1:4d} | {t_rel:7.1f}s | {ring_str:>6} | {x:7.1f} | {y:7.1f} | {x_mm:8.2f} | {y_mm:8.2f} | {area:8.1f}")
-                    
+
                     info_lines.append("-" * len(header))
-                    # ---> DER FIX: Format-String für die Summe <---
                     info_lines.append(f"GESAMTSUMME {side_name}: {summe:.{decimals}f} Ringe")
                     info_lines.append("\n" + "-" * 85 + "\n")
 

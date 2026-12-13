@@ -199,8 +199,12 @@ class TargetVisionRenderer:
         if not self.ringwertung_aktiv or not side_shots:
             return
     
-        # 1. Bestimme den Zeichenbereich für diese Kamera
-        if side == 'left':
+        # 1. Bestimme den Zeichenbereich für diese Kamera (oder 'all' bei Kopplung)
+        if side == 'all':
+            start_x = getattr(self, 'pad_x', 0)
+            available_w = int(orig_w * self.scale_x)
+            right_edge = start_x + available_w
+        elif side == 'left':
             start_x = getattr(self, 'pad_x', 0)
             available_w = int(self.w_left_displayed * self.scale_x)
             right_edge = start_x + available_w
@@ -232,7 +236,8 @@ class TargetVisionRenderer:
             dark_box = np.full(roi.shape, (20, 20, 20), dtype=np.uint8)
             cv2.addWeighted(roi, 0.6, dark_box, 0.4, 0, roi)
         
-        titel = "Treffer (L)" if side == 'left' else "Treffer (R)"
+        #titel = "Treffer (L)" if side == 'left' else "Treffer (R)"
+        titel = "Treffer (L+R)" if side == 'all' else ("Treffer (L)" if side == 'left' else "Treffer (R)")
         cv2.putText(combined_view, titel, (box_x - 5, start_y_hud - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
         cv2.line(combined_view, (box_x - 5, start_y_hud - 2), (box_x + box_w - 5, start_y_hud - 2), (100, 100, 100), 1)
         
@@ -630,23 +635,38 @@ class TargetVisionRenderer:
                 cv2.line(roi, (lens_draw_cx - cross_sz, lens_draw_cy), (lens_draw_cx + cross_sz, lens_draw_cy), (0, 255, 255), 1, cv2.LINE_AA)
                 cv2.line(roi, (lens_draw_cx, lens_draw_cy - cross_sz), (lens_draw_cx, lens_draw_cy + cross_sz), (0, 255, 255), 1, cv2.LINE_AA)
             # 1. SHOTS (TREFFER) ZEICHNEN
-            side_shots = self.tracker.sm.get_shots_for_side(side)
-            for idx, shot in enumerate(side_shots):
-                x, y = shot['pos']
-                color = (0, 0, 255) if (shot.get('is_new', False) and blink_state) else (255, 100, 0)
-                
+            coupled = bool(
+                getattr(self.tracker.sm, 'kamera_kopplung', False)
+                and self.tracker.nutze_kamera_links
+                and self.tracker.nutze_kamera_rechts
+            )
+            shots_to_draw = self.tracker.sm.shots if coupled else self.tracker.sm.get_shots_for_side(side)
+
+            for idx, shot in enumerate(shots_to_draw):
+                is_foreign = (shot['side'] != side)
+                if is_foreign:
+                    proj = self.tracker.sm.project_point(shot['side'], shot['pos'][0], shot['pos'][1], side)
+                    if proj is None:
+                        continue
+                    x, y = proj
+                    color = (255, 255, 0)  # Cyan gestrichelt = von Gegenseite projiziert
+                else:
+                    x, y = shot['pos']
+                    color = (0, 0, 255) if (shot.get('is_new', False) and blink_state) else (255, 100, 0)
+
                 id_str = None
                 text_color = (0, 0, 0)
                 if self.ringwertung_aktiv:
                     id_str = str(idx + 1)
                     text_color = (255, 255, 255) if not shot.get('is_new', False) else (200, 200, 255)
-                    
+
                 Helfer.draw_smart_ellipse(
-                    img=roi, center_x=x, center_y=y, 
-                    radius_mm=kaliber_mm / 2.0, color=color, 
+                    img=roi, center_x=x, center_y=y,
+                    radius_mm=kaliber_mm / 2.0, color=color,
                     px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                     lens_cx=lens_cx, lens_cy=lens_cy,
-                    thickness=2, dashed=False, text=id_str, text_color=text_color, 
+                    thickness=1 if is_foreign else 2, dashed=is_foreign,
+                    text=id_str, text_color=text_color,
                     is_hit=True, zoom_params=zoom_params[side],
                     scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
                 )
@@ -734,14 +754,25 @@ class TargetVisionRenderer:
                             zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
                         )
                             
+        coupled = bool(
+            getattr(self.tracker.sm, 'kamera_kopplung', False)
+            and self.tracker.nutze_kamera_links
+            and self.tracker.nutze_kamera_rechts
+        )
+
         cv_h, cv_w = combined_view.shape[:2]
         if self.tracker.nutze_kamera_links:
             self.draw_camera_overlay(combined_view, 'left', self.pad_x, scaled_w_left, cv_h)
-            self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h)
-            
+            if not coupled:
+                self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h)
+
         if self.tracker.nutze_kamera_rechts:
             self.draw_camera_overlay(combined_view, 'right', self.pad_x + scaled_w_left, int((orig_w - self.w_left_displayed) * self.scale_x), cv_h)
-            self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h)
+            if not coupled:
+                self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h)
+
+        if coupled:
+            self._draw_hud(combined_view, 'all', self.tracker.sm.shots, orig_w, scaled_w_left, cv_h)
     
         margin_x = 20
         margin_y = 20

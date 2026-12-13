@@ -319,11 +319,23 @@ class LaborApp:
         #self.auto_zoom_and_center() # <--- NEU: Beim Seitenwechsel direkt wieder zentrieren!
         self.process_and_display()
 
-    def get_current_side_origs(self):
-        """Gibt nur die Original-Schüsse der aktuell gewählten Kamera zurück."""
-        side = self.active_camera_var.get()
-        return sorted([f for f in self.orig_files if side in f])
+    def _orig_sort_key(self, filename):
+        """ELA: Sortiert Debug-Bilder streng chronologisch nach HHMMSS_fff (Fallback: Name)."""
+        import re
+        base = os.path.basename(filename)
+        if base.startswith("ZZZ_"):
+            return (2, "", "", base)
+        m = re.search(r'_(\d{6})_(\d{3})_', base)
+        if m:
+            return (0, m.group(1), m.group(2), base)
+        return (1, "", "", base)
 
+    # In get_current_side_origs():
+    def get_current_side_origs(self):
+        """Gibt nur die Original-Schüsse der aktuell gewählten Kamera in chronologischer Reihenfolge zurück."""
+        side = self.active_camera_var.get()
+        return [f for f in self.orig_files if side in f]
+    
 
     def print_log(self, side, msg, show_gui=False):
         """Zentrale Log-Ausgabe für Engine und UI (optional ohne Seiten-Präfix bei side=None)"""
@@ -366,6 +378,9 @@ class LaborApp:
             if not config_ram.has_option('Zielscheibe', 'ringwertung_nachkommastellen'):
                 config_ram.set('Zielscheibe', 'ringwertung_nachkommastellen', '1')
                 self.migrated_keys.append('ringwertung_nachkommastellen')
+            if not config_ram.has_option('Zielscheibe', 'kamera_kopplung'):
+                config_ram.set('Zielscheibe', 'kamera_kopplung', 'no')
+                self.migrated_keys.append('kamera_kopplung')    
             if not config_ram.has_section('Erkennung'):
                 config_ram.add_section('Erkennung')
             if not config_ram.has_option('Erkennung', 'detail_export_aktiv'):
@@ -646,7 +661,11 @@ class LaborApp:
 
             self.all_files = list(self.package_data['images'].keys())
             # ---> DER FIX: Nur cumulative_orig filtern! ZZZ_ wird für die Live-Tuning Bridge zwingend gebraucht! <---
-            self.orig_files = sorted([f for f in self.all_files if "_orig" in f and not os.path.basename(f).startswith("cumulative_")])
+            #self.orig_files = sorted([f for f in self.all_files if "_orig" in f and not os.path.basename(f).startswith("cumulative_")])
+            self.orig_files = sorted(
+                [f for f in self.all_files if "_orig" in f and not os.path.basename(f).startswith("cumulative_")],
+                key=self._orig_sort_key
+            )
             
             # ---> NEU: Prüfen, welche Kameras überhaupt Daten im Paket haben <---
             has_left = any("left" in f for f in self.all_files)

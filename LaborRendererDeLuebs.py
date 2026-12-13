@@ -137,6 +137,9 @@ class LaborRenderer:
                     if shot.get('side') == side and not is_current_frame_shot:
                         draw_pos = (int(round(shot['pos'][0])), int(round(shot['pos'][1])))
                         cv2.circle(overview_img, draw_pos, r_erkennung, (0, 255, 0), 1)
+                    elif shot.get('side') != side and shot.get('projected_pos'):
+                        px, py = shot['projected_pos']
+                        cv2.circle(overview_img, (int(round(px)), int(round(py))), r_erkennung, (255, 255, 0), 1)
 
             combined_orig = np.hstack((overview_img, panel_render_img))
             self.app.cached_static_layer = combined_orig.copy()
@@ -321,7 +324,7 @@ class LaborRenderer:
                                             lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, thickness=1, dashed=False, is_hit=False,
                                             zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale, r_limit=r_limit_mm
                                         )
-
+                        
         mode = self.app.view_mode_var.get()
         current_frame_num = self.app.current_index
         base_r = getattr(self.app, 'current_radius_px', 15)
@@ -364,6 +367,7 @@ class LaborRenderer:
                         for sx, sy in details.get('subpixels_new', []):
                             draw_subpixel_box(sx, sy, (0, 165, 255))
 
+
         if getattr(self.app, 'show_orig_hits_var', None) and self.app.show_orig_hits_var.get():
             for s in getattr(self.app, 'last_orig_shots_to_draw', []):
                 Helfer.draw_smart_ellipse(
@@ -394,7 +398,15 @@ class LaborRenderer:
                             lens_cx=lens_cx, lens_cy=lens_cy, thickness=1, dashed=False, is_hit=True,
                             zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=r_limit_mm
                         )
-
+                elif shot.get('side') != side and shot.get('projected_pos'):
+                    px, py = shot['projected_pos']
+                    Helfer.draw_smart_ellipse(
+                        img=combined, center_x=px, center_y=py, radius_mm=kaliber_mm/2.0,
+                        color=(255, 255, 0), px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
+                        lens_cx=lens_cx, lens_cy=lens_cy, thickness=1, dashed=True, is_hit=True,
+                        zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale,
+                        draw_center_dot=True, r_limit=r_limit_mm
+                    )
         hl = getattr(self.app, 'highlighted_shot', None)
         if hl is not None and time.time() - hl['time'] < 5.0:
             hx, hy = hl['pos']

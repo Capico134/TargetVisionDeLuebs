@@ -97,21 +97,184 @@ class TargetTracker:
         s = str(val_str).strip().strip('\'"').strip()
         return int(s) if (s.isdigit() or (s.startswith('-') and s[1:].isdigit())) else s
 
+    @staticmethod
+    def _split_source_and_filters(val_str):
+        """Trennt Basis-Quelle von optionalen @W,H und |T,B,L,R Zusätzen."""
+        import re
+        raw = str(val_str).strip().strip('\'"').strip()
+        win_resize = None
+        win_offsets = (0, 0, 0, 0)
+        for _ in range(2):
+            m_r = re.search(r'@(\d+)\s*,\s*(\d+)$', raw)
+            if m_r:
+                win_resize = (int(m_r.group(1)), int(m_r.group(2)))
+                raw = raw[:m_r.start()].strip()
+            m_c = re.search(r'\|(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)$', raw)
+            if m_c:
+                win_offsets = tuple(int(m_c.group(i)) for i in range(1, 5))
+                raw = raw[:m_c.start()].strip()
+        base = TargetTracker._parse_cam_source(raw)
+        return base, win_resize, win_offsets
+
+    @staticmethod
+    def _apply_source_filters(frame, win_resize, win_offsets):
+        if frame is None:
+            return None
+        if win_resize is not None:
+            frame = cv2.resize(frame, win_resize, interpolation=cv2.INTER_AREA)
+        if win_offsets != (0, 0, 0, 0):
+            h, w = frame.shape[:2]
+            ot, ob, ol, or_ = win_offsets
+            y1, y2 = max(0, ot), max(0, h - ob)
+            x1, x2 = max(0, ol), max(0, w - or_)
+            if y2 > y1 and x2 > x1:
+                frame = frame[y1:y2, x1:x2]
+        return frame
+
+    def _ref_confidence(self, frame, ref_bgr):
+        """Liefert die phaseCorrelate-Sicherheit (0.0 .. 1.0) gegen eine Referenz."""
+        if frame is None or ref_bgr is None or frame.shape != ref_bgr.shape:
+            return 0.0
+        h, w = frame.shape[:2]
+        y1, y2, x1, x2 = int(h * 0.2), int(h * 0.8), int(w * 0.2), int(w * 0.8)
+        g_ref = cv2.cvtColor(ref_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        g_cur = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        hann = cv2.createHanningWindow((x2 - x1, y2 - y1), cv2.CV_32F)
+        _, response = cv2.phaseCorrelate(g_ref, g_cur, window=hann)
+        return float(response)
+
+    def process_relay_frame(self, frame_l, frame_r):
+        """Steuert Bewegung, 6-Frame-Stacking und Kamera-Weiche für einen geteilten Relais-Stream."""
+        if frame_l is None or frame_r is None:
+            return
+        st_l, st_r = self.sm.state_left, self.sm.state_right
+
+        # 1. Signalverlust abblocken
+        signal_lost, _ = st_l.is_signal_lost(frame_l)
+        if signal_lost:
+            st_l.is_moving = True
+            st_l.still_counter = 0
+            self.still_buffers['left'].clear()
+            self.still_buffers['right'].clear()
+            return
+
+        # 2. Bewegung & Ruhephase über den gemeinsamen Stream prüfen
+        if st_l.check_motion(frame_l):
+            if not st_l.is_moving:
+                self.log("SYSTEM", "Bewegung / Relais-Umschaltung gestartet.")
+            st_l.is_moving = True
+            st_l.still_counter = 0
+            self.still_buffers['left'].clear()
+            self.still_buffers['right'].clear()
+            return
+
+        # Warten bis stabil (beim Start oder nach Bewegung)
+        if not st_l.is_moving and st_l.is_initialized:
+            return
+
+        st_l.still_counter += 1
+        self._collect_still_frame('left', frame_l, st_l.still_counter, st_l.stillness_frames)
+        self._collect_still_frame('right', frame_r, st_l.still_counter, st_l.stillness_frames)
+        if st_l.still_counter < st_l.stillness_frames:
+            return
+
+        st_l.is_moving = False
+        clean_l = self._get_stacked_frame('left', frame_l)
+        clean_r = self._get_stacked_frame('right', frame_r)
+
+        # 3. WEICHE: Phase A (Ref Links) -> Phase B (Ref Rechts) -> Phase C (Normalbetrieb)
+        CONF_MIN = 0.15
+
+        if not st_l.is_initialized:
+            fb = self.detector.set_reference_image(clean_l, 'left')
+            if fb: self.calib_feedback_left = fb
+            st_l.is_initialized = True
+            st_l.target_present = True
+            self.active_relay_side = 'left'
+            self.log("LEFT", "🔀 Relais-Start: Initial-Referenz LINKS gespeichert.", True)
+            return
+
+        conf_l = self._ref_confidence(clean_l, self.detector.ref_left)
+
+        if not st_r.is_initialized:
+            if conf_l >= CONF_MIN:
+                self.active_relay_side = 'left'
+                if self.detector.check_background_and_evaluate(clean_l, st_l):
+                    self.renderer.trigger_zoom('left', self._get_shifted_frame(clean_l, 'left'))
+            else:
+                fb = self.detector.set_reference_image(clean_r, 'right')
+                if fb: self.calib_feedback_right = fb
+                st_r.is_initialized = True
+                st_r.target_present = True
+                self.active_relay_side = 'right'
+                self.log("RIGHT", f"🔀 Relais umgeschaltet (Ref-L {conf_l*100:.1f}%): Initial-Referenz RECHTS gespeichert.", True)
+            return
+
+        conf_r = self._ref_confidence(clean_r, self.detector.ref_right)
+        if max(conf_l, conf_r) < CONF_MIN:
+            self.log("SYSTEM", f"⚠️ Relais-Weiche unsicher (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%) -> Ignoriere Frame.")
+            return
+
+        winner = 'left' if conf_l >= conf_r else 'right'
+        self.active_relay_side = winner
+        clean_win = clean_l if winner == 'left' else clean_r
+        state_win = st_l if winner == 'left' else st_r
+
+        self.log(winner, f"🔀 Relais-Weiche -> {winner.upper()} (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%)")
+        if self.detector.check_background_and_evaluate(clean_win, state_win):
+            self.renderer.trigger_zoom(winner, self._get_shifted_frame(clean_win, winner))
+            self.flush_camera_buffers(2)
+            
+
     def _background_camera_init(self):
         """Initialisiert die Kameras asynchron (USB-Index, RTSP-Stream oder Videodatei)."""
-        cam_left_idx = self._parse_cam_source(self.config.get('Kameras', 'cam_left_index', fallback='0'))
-        cam_right_idx = self._parse_cam_source(self.config.get('Kameras', 'cam_right_index', fallback='1'))
         width_l = self.config.getint('Kameras', 'cam_width_links', fallback=1280)
         height_l = self.config.getint('Kameras', 'cam_height_links', fallback=720)
         width_r = self.config.getint('Kameras', 'cam_width_rechts', fallback=1280)
         height_r = self.config.getint('Kameras', 'cam_height_rechts', fallback=720)
-        
-        # ---> NEU: Dynamische Hardware-Settings <---
+
         backend_str = self.config.get('Kameras', 'kamera_backend', fallback='AUTO').upper()
         codec_str = self.config.get('Kameras', 'kamera_codec', fallback='MJPG').upper()
         init_modus = self.config.get('Kameras', 'kamera_init_modus', fallback='PRE').upper()
-        
+
+        raw_l_str = self.config.get('Kameras', 'cam_left_index', fallback='0')
+        raw_r_str = self.config.get('Kameras', 'cam_right_index', fallback='1')
+        base_l, res_l, off_l = self._split_source_and_filters(raw_l_str)
+        base_r, res_r, off_r = self._split_source_and_filters(raw_r_str)
+
+        self.is_shared_relay_source = bool(
+            self.nutze_kamera_links and self.nutze_kamera_rechts
+            and getattr(self.sm, 'kamera_kopplung', False)
+            and str(base_l).lower() == str(base_r).lower()
+        )
+        self.relay_filters = {'left': (res_l, off_l), 'right': (res_r, off_r)}
+        self.active_relay_side = 'left'
+
         self.log("SYSTEM", "--- KAMERA HARDWARE STATUS ---", True)
+
+        if self.is_shared_relay_source:
+            self.log("SYSTEM", "🔀 Relais-Modus automatisch erkannt (identische Basis-Quelle für L+R).", True)
+            self.cap_left = AsyncCamera(base_l, backend_str, width_l, height_l, self.kamera_bildrate, codec_str, init_modus, self.log, "RELAIS (L+R)")
+            if self.cap_left.start():
+                self.cap_left.set_exposure(self.config.get('Kameras', 'belichtung_links', fallback='Standard'), self.is_windows)
+            self.cap_right = None
+            self.kameras_bereit = True
+            return
+
+        cam_left_idx = self._parse_cam_source(raw_l_str)
+        cam_right_idx = self._parse_cam_source(raw_r_str)
+        ## ... ab hier wie gehabt (if self.nutze_kamera_links: ...)
+        #width_l = self.config.getint('Kameras', 'cam_width_links', fallback=1280)
+        #height_l = self.config.getint('Kameras', 'cam_height_links', fallback=720)
+        #width_r = self.config.getint('Kameras', 'cam_width_rechts', fallback=1280)
+        #height_r = self.config.getint('Kameras', 'cam_height_rechts', fallback=720)
+        #
+        ## ---> NEU: Dynamische Hardware-Settings <---
+        #backend_str = self.config.get('Kameras', 'kamera_backend', fallback='AUTO').upper()
+        #codec_str = self.config.get('Kameras', 'kamera_codec', fallback='MJPG').upper()
+        #init_modus = self.config.get('Kameras', 'kamera_init_modus', fallback='PRE').upper()
+        #
+        #self.log("SYSTEM", "--- KAMERA HARDWARE STATUS ---", True)
         
         if self.nutze_kamera_links:
             self.cap_left = AsyncCamera(cam_left_idx, backend_str, width_l, height_l, self.kamera_bildrate, codec_str, init_modus, self.log, "LINKS")
@@ -129,21 +292,31 @@ class TargetTracker:
         
     def read_frames(self):
         """Holt das Bild und die Info, ob OpenCV rechnen muss."""
+        if getattr(self, 'is_shared_relay_source', False) and self.cap_left:
+            raw, is_new = self.cap_left.read()
+            if raw is None:
+                return (None, False), (None, False)
+            self.last_raw_frame_l = raw
+            self.last_raw_frame_r = raw
+            fl = self.apply_crop(self._apply_source_filters(raw, *self.relay_filters['left']), 'left')
+            fr = self.apply_crop(self._apply_source_filters(raw, *self.relay_filters['right']), 'right')
+            return (fl, is_new), (fr, is_new)
+
         frame_l, frame_r = None, None
         new_l, new_r = False, False
-        
-        if self.nutze_kamera_links and self.cap_left: 
+
+        if self.nutze_kamera_links and self.cap_left:
             raw_l, new_l = self.cap_left.read()
             if raw_l is not None:
-                self.last_raw_frame_l = raw_l  # <--- NEU: Rohbild im RAM sichern
+                self.last_raw_frame_l = raw_l
                 frame_l = self.apply_crop(raw_l, 'left')
-            
-        if self.nutze_kamera_rechts and self.cap_right: 
+
+        if self.nutze_kamera_rechts and self.cap_right:
             raw_r, new_r = self.cap_right.read()
             if raw_r is not None:
-                self.last_raw_frame_r = raw_r  # <--- NEU: Rohbild im RAM sichern
+                self.last_raw_frame_r = raw_r
                 frame_r = self.apply_crop(raw_r, 'right')
-            
+
         return (frame_l, new_l), (frame_r, new_r)
 
     def flush_camera_buffers(self, frames_to_drop=2):
@@ -1147,8 +1320,10 @@ class TargetTracker:
                             
                             self.log("SYSTEM", "Leere Kamera-Puffer nach Pause...")
                             for _ in range(10): 
-                                if self.nutze_kamera_links: self.cap_left.read()
-                                if self.nutze_kamera_rechts: self.cap_right.read()
+                                #if self.nutze_kamera_links: self.cap_left.read()
+                                #if self.nutze_kamera_rechts: self.cap_right.read()
+                                if self.nutze_kamera_links and self.cap_left: self.cap_left.read()
+                                if self.nutze_kamera_rechts and self.cap_right: self.cap_right.read()
                                 
                             # =====================================================================
                             # ---> NEU: Das Lade-Fenster verwandelt sich in ein Erfolgs-Popup!
@@ -1263,8 +1438,10 @@ class TargetTracker:
                             pass
                             
                         for _ in range(10): 
-                            if self.nutze_kamera_links: self.cap_left.read()
-                            if self.nutze_kamera_rechts: self.cap_right.read()
+                            #if self.nutze_kamera_links: self.cap_left.read()
+                            #if self.nutze_kamera_rechts: self.cap_right.read()
+                            if self.nutze_kamera_links and self.cap_left: self.cap_left.read()
+                            if self.nutze_kamera_rechts and self.cap_right: self.cap_right.read()
                             
                     else:
                         self.log("SYSTEM", "Fehler beim ZIP-Export. Starte Labor leer.", True)
@@ -1532,8 +1709,10 @@ class TargetTracker:
             cv2.waitKey(50)
         
         for _ in range(5): 
-            if self.nutze_kamera_links: self.cap_left.read()
-            if self.nutze_kamera_rechts: self.cap_right.read()
+            #if self.nutze_kamera_links: self.cap_left.read()
+            #if self.nutze_kamera_rechts: self.cap_right.read()
+            if self.nutze_kamera_links and self.cap_left: self.cap_left.read()
+            if self.nutze_kamera_rechts and self.cap_right: self.cap_right.read()
 
     def run(self):
         blink_timer = time.time()
@@ -1559,20 +1738,23 @@ class TargetTracker:
             
             self.process_edits()
             
-            # 2. Auswertung GANZ NORMAL AUFRUFEN (Die KI dahinter blockt selbst ab!)
-            if self.nutze_kamera_links and new_l: 
-                self.process_camera(frame_l, self.sm.state_left)
-                
-            if self.nutze_kamera_rechts and new_r: 
-                self.process_camera(frame_r, self.sm.state_right)
-                
-            # =========================================================================
-            # ---> ELA FIX: Kamerabild LIVE für das Display verschieben! <---
-            # Die Kreise, Buttons und das Fadenkreuz bleiben absolut fest im UI.
-            # Nur die rohen Bildpixel werden unter der UI hin- und hergeschoben!
-            # =========================================================================
-            self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
-            self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
+            # 2. Auswertung (Relais-Weiche ODER zwei getrennte Kameras)
+            if getattr(self, 'is_shared_relay_source', False):
+                if new_l:
+                    self.process_relay_frame(frame_l, frame_r)
+                if self.active_relay_side == 'left':
+                    self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
+                    frame_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+                else:
+                    self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
+                    frame_l = self.last_frame_l if self.last_frame_l is not None else frame_l
+            else:
+                if self.nutze_kamera_links and new_l:
+                    self.process_camera(frame_l, self.sm.state_left)
+                if self.nutze_kamera_rechts and new_r:
+                    self.process_camera(frame_r, self.sm.state_right)
+                self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
+                self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
             
             if time.time() - blink_timer > 0.3:
                 blink_state = not blink_state

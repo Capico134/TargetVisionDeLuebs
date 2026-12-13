@@ -223,6 +223,16 @@ class Helfer:
         return dx_mm_obs * scale, dy_mm_obs * scale
 
     @staticmethod
+    def distort_point_px(true_x_mm, true_y_mm, lens_cx, lens_cy, px_x_ratio, px_y_ratio, korrektur, korr_r4, r_limit=None):
+        r_true = math.hypot(true_x_mm, true_y_mm)
+        if r_true > 0.0 and (korrektur != 0.0 or korr_r4 != 0.0):
+            r_obs = Helfer.distort_radius(r_true, korrektur, korr_r4, r_limit=r_limit)
+            scale_fwd = r_obs / r_true
+        else:
+            scale_fwd = 1.0
+        return lens_cx + true_x_mm * scale_fwd * px_x_ratio, lens_cy + true_y_mm * scale_fwd * px_y_ratio
+
+    @staticmethod
     def draw_smart_ellipse(img, center_x, center_y, radius_mm, color, 
                            px_x, px_y, korrektur, korr_r4=0.0,
                            lens_cx=None, lens_cy=None,
@@ -352,21 +362,27 @@ class Helfer:
                     center_x, center_y, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit
                 )
                 
-                # Hilfsfunktion: Projiziert einen wahren Punkt (mm) exakt wie die roten Punkte auf den Sensor (px)
-                def project_to_sensor(tx_mm, ty_mm):
-                    r_true = math.hypot(tx_mm, ty_mm)
-                    if r_true > 0.0:
-                        r_obs = Helfer.distort_radius(r_true, korrektur, korr_r4, r_limit=r_limit)
-                        scale_fwd = r_obs / r_true
-                    else:
-                        scale_fwd = 1.0
-                    return lens_cx + tx_mm * scale_fwd * px_x, lens_cy + ty_mm * scale_fwd * px_y
+                ## Hilfsfunktion: Projiziert einen wahren Punkt (mm) exakt wie die roten Punkte auf den Sensor (px)
+                #def project_to_sensor(tx_mm, ty_mm):
+                #    r_true = math.hypot(tx_mm, ty_mm)
+                #    if r_true > 0.0:
+                #        r_obs = Helfer.distort_radius(r_true, korrektur, korr_r4, r_limit=r_limit)
+                #        scale_fwd = r_obs / r_true
+                #    else:
+                #        scale_fwd = 1.0
+                #    return lens_cx + tx_mm * scale_fwd * px_x, lens_cy + ty_mm * scale_fwd * px_y
 
+               # # 2. Die 4 wahren Scheitelpunkte (Links, Rechts, Oben, Unten) auf den Sensor projizieren
+               # x_left, _  = project_to_sensor(true_cx - radius_mm, true_cy)
+               # x_right, _ = project_to_sensor(true_cx + radius_mm, true_cy)
+               # _, y_top   = project_to_sensor(true_cx, true_cy - radius_mm)
+               # _, y_bot   = project_to_sensor(true_cx, true_cy + radius_mm)
+               
                 # 2. Die 4 wahren Scheitelpunkte (Links, Rechts, Oben, Unten) auf den Sensor projizieren
-                x_left, _  = project_to_sensor(true_cx - radius_mm, true_cy)
-                x_right, _ = project_to_sensor(true_cx + radius_mm, true_cy)
-                _, y_top   = project_to_sensor(true_cx, true_cy - radius_mm)
-                _, y_bot   = project_to_sensor(true_cx, true_cy + radius_mm)
+                x_left, _  = Helfer.distort_point_px(true_cx - radius_mm, true_cy, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit)
+                x_right, _ = Helfer.distort_point_px(true_cx + radius_mm, true_cy, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit)
+                _, y_top   = Helfer.distort_point_px(true_cx, true_cy - radius_mm, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit)
+                _, y_bot   = Helfer.distort_point_px(true_cx, true_cy + radius_mm, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit=r_limit)
 
                 # 3. Exaktes Zentrum und Halbachsen (X/Y separat!) auf dem Sensor bestimmen
                 shifted_cx = (x_left + x_right) / 2.0

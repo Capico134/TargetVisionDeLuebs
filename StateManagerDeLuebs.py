@@ -172,6 +172,7 @@ class StateManager:
         # --- NEU ---
         self.ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.nachkommastellen = config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1) # <--- NEU HINZUFÜGEN
+        self.kamera_kopplung = self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
         
         #self.dm.write_log(f"SYSTEM: 🔄 Neues Match initialisiert (ID: {self.get_formatted_match_id()})")
         self.dm.write_log("\n" + "="*80)
@@ -182,6 +183,7 @@ class StateManager:
         """ELA: Zieht die neusten Werte aus der config.ini live in den StateManager."""
         self.ringwertung_aktiv = self.config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.nachkommastellen = self.config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
+        self.kamera_kopplung = self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
         if self.state_left:
             self.state_left.refresh_settings_from_config(self.config)
         if self.state_right:
@@ -234,36 +236,73 @@ class StateManager:
         """ELA: Berechnet den physikalischen Linsenmittelpunkt aus der realen Bildgröße + Crop + Offset."""
         return Helfer.get_optical_center_from_frame(self.config, side, self.frame_shapes.get(side))
 
+    def _get_optics(self, side):
+        """ELA: Liefert alle Optik-Parameter einer Seite als Tupel."""
+        seite_str = "links" if side == 'left' else "rechts"
+        px_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
+        px_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
+        korrektur = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0)
+        korr_r4 = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
+        cx_linse, cy_linse = self._get_lens_center(side)
+
+        aktive_scheibe_id = self.config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
+        targets = self.dm.load_targets()
+        config_limit = self.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
+        r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe_id, config_limit_mm=config_limit)
+
+        return cx_linse, cy_linse, px_x, px_y, korrektur, korr_r4, r_limit_mm
+
+    def pixel_to_mm(self, side, cx, cy):
+        """Rechnet Pixel-Koordinaten einer Kamera live in reale mm relativ zum Nullpunkt um."""
+        nullpunkt = self.nullpunkts.get(side)
+        if not nullpunkt:
+            return None
+
+        cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit = self._get_optics(side)
+        true_shot_x, true_shot_y = Helfer.undistort_point_mm(
+            cx, cy, cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
+        )
+        true_null_x, true_null_y = Helfer.undistort_point_mm(
+            nullpunkt[0], nullpunkt[1], cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
+        )
+        return true_shot_x - true_null_x, true_shot_y - true_null_y
+
+    def mm_to_pixel(self, side, x_mm, y_mm):
+        """Projiziert reale mm (relativ zum Nullpunkt) live in die Pixel der Ziel-Kamera."""
+        nullpunkt = self.nullpunkts.get(side)
+        if not nullpunkt:
+            return None
+
+        cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit = self._get_optics(side)
+        true_null_x, true_null_y = Helfer.undistort_point_mm(
+            nullpunkt[0], nullpunkt[1], cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
+        )
+        return Helfer.distort_point_px(
+            true_null_x + x_mm, true_null_y + y_mm,
+            cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit=r_limit
+        )
+
+    def project_point(self, from_side, cx, cy, to_side):
+        """Brücke zwischen zwei Kameras: Pixel (from_side) -> mm -> Pixel (to_side)."""
+        if from_side == to_side:
+            return float(cx), float(cy)
+        pos_mm = self.pixel_to_mm(from_side, cx, cy)
+        if pos_mm is None:
+            return None
+        return self.mm_to_pixel(to_side, pos_mm[0], pos_mm[1])
+
     def calculate_score(self, side, cx, cy):
         """Berechnet den Ringwert für gegebene Koordinaten (Nutzt nun die zentrale Helper-Mathematik)."""
         score = 0.0
         raw_score = 0.0
-        
-        nullpunkt = self.nullpunkts.get(side)
-        if self.ringwertung_aktiv and nullpunkt:
-            seite_str = "links" if side == 'left' else "rechts"
-            px_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
-            px_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
-            
-            korrektur = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0)
-            korr_r4 = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-            cx_linse, cy_linse = self._get_lens_center(side)
-            
+
+        pos_mm = self.pixel_to_mm(side, cx, cy) if self.ringwertung_aktiv else None
+        if pos_mm is not None:
+            dist_mm = math.hypot(pos_mm[0], pos_mm[1])
+
             aktive_scheibe_id = self.config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
             targets = self.dm.load_targets()
-            
-            # ---> NEU: Dynamisches Limit für die Entzerrung berechnen, BEVOR der Schuss gewertet wird <---
-            # Lade den festen Config-Wert (Fallback 0.0)
-            config_limit = self.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
-            r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe_id, config_limit_mm=config_limit)
-            
-            # ---> FIX: r_limit_mm zwingend an den Helper übergeben! <---
-            true_shot_x, true_shot_y = Helfer.undistort_point_mm(cx, cy, cx_linse, cy_linse, px_x, px_y, korrektur, korr_r4, r_limit_mm)
-            true_null_x, true_null_y = Helfer.undistort_point_mm(nullpunkt[0], nullpunkt[1], cx_linse, cy_linse, px_x, px_y, korrektur, korr_r4, r_limit_mm)
-            
-            # Reiner Pythagoras auf der perfekten, flachen Zielscheibe!
-            dist_mm = math.hypot(true_shot_x - true_null_x, true_shot_y - true_null_y)
-            
+
             if aktive_scheibe_id in targets:
                 target_data = targets[aktive_scheibe_id]
                 d_10 = target_data['ringe_durchmesser_mm']['10']
@@ -434,38 +473,48 @@ class StateManager:
         # ---> NEU: Dynamische Formatierung holen <---
         decimals = self.config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
         
-        if cam_l and cam_r: cam_str = "Links & Rechts"
-        elif cam_l: cam_str = "Nur Links"
-        elif cam_r: cam_str = "Nur Rechts"
-        else: cam_str = "Keine"
+        coupled = bool(self.kamera_kopplung and cam_l and cam_r)
+
+        if coupled:
+            cam_str = "Gekoppelt (L+R)"
+        elif cam_l and cam_r:
+            cam_str = "Links & Rechts"
+        elif cam_l:
+            cam_str = "Nur Links"
+        elif cam_r:
+            cam_str = "Nur Rechts"
+        else:
+            cam_str = "Keine"
 
         shots_l = self.get_shots_for_side('left')
         shots_r = self.get_shots_for_side('right')
-        
-        # ---> DER FIX: Auf dynamische Nachkommastellen runden! <---
+
         gesamt_l = round(sum(s.get('score', 0.0) for s in shots_l), decimals)
         gesamt_r = round(sum(s.get('score', 0.0) for s in shots_r), decimals)
+        gesamt_all = round(gesamt_l + gesamt_r, decimals)
 
-        if cam_l and cam_r and player_name_l != player_name_r:
+        if coupled:
+            spieler_str = player_name_l
+            sn_anzeige = sn_l
+            ringe_str = f"{gesamt_all:.{decimals}f}"
+            schuesse_str = str(len(self.shots))
+        elif cam_l and cam_r and player_name_l != player_name_r:
             spieler_str = f"{player_name_l} / {player_name_r}"
             sn_anzeige = f"{sn_l} / {sn_r}" if sn_l or sn_r else ""
             ringe_str = f"{gesamt_l:.{decimals}f} / {gesamt_r:.{decimals}f}"
+            schuesse_str = f"{len(shots_l)} / {len(shots_r)}"
         else:
             spieler_str = player_name_l if cam_l else player_name_r
             sn_anzeige = sn_l if cam_l else sn_r
             if cam_l and cam_r:
                 ringe_str = f"{gesamt_l:.{decimals}f} / {gesamt_r:.{decimals}f}"
+                schuesse_str = f"{len(shots_l)} / {len(shots_r)}"
             elif cam_l:
                 ringe_str = f"{gesamt_l:.{decimals}f}"
+                schuesse_str = str(len(shots_l))
             else:
                 ringe_str = f"{gesamt_r:.{decimals}f}"
-
-        if cam_l and cam_r:
-            schuesse_str = f"{len(shots_l)} / {len(shots_r)}"
-        elif cam_l:
-            schuesse_str = str(len(shots_l))
-        else:
-            schuesse_str = str(len(shots_r))
+                schuesse_str = str(len(shots_r))
 
         center_l_raw = self.nullpunkts.get('left')
         center_r_raw = self.nullpunkts.get('right')
@@ -490,6 +539,7 @@ class StateManager:
             "kommentar": kommentar,  
             "programm_name": "TargetVision",
             "kameras": cam_str,
+            "kamera_kopplung": coupled,
             "treffer_links": int(len(shots_l)),
             "treffer_rechts": int(len(shots_r)),
             "gesamtpunkte": int(len(self.shots)),

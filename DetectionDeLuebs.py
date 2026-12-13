@@ -946,6 +946,51 @@ class TargetDetector:
         avg_lens_scale = max(0.5, min(1.5, 0.5 * (scale_radial + scale_tangential)))
         return base_r_px * avg_lens_scale
 
+    def _match_coupled_shot(self, side, cx, cy, caliber_radius, fang_faktor=1.0):
+        """
+        ELA-Staffelstab (nur bei kamera_kopplung = yes):
+        Prüft, ob (cx, cy) einem noch nicht synchronisierten Treffer der Gegenseite entspricht.
+        """
+        other_side = 'right' if side == 'left' else 'left'
+        max_dist_px = caliber_radius * fang_faktor
+
+        best_shot = None
+        best_dist_px = float('inf')
+
+        for shot in self.sm.shots:
+            if shot['side'] != other_side or shot.get('synced_other_side', False):
+                continue
+
+            proj = self.sm.project_point(other_side, shot['pos'][0], shot['pos'][1], side)
+            if proj is None:
+                continue
+
+            dist_px = math.hypot(proj[0] - cx, proj[1] - cy)
+            if dist_px <= max_dist_px and dist_px < best_dist_px:
+                best_dist_px = dist_px
+                best_shot = shot
+
+        if best_shot is None:
+            return False
+
+        # Score-Lock: Treffer wird NICHT neu gewertet, nur als "auf Gegenseite gesehen" abgehakt
+        best_shot['synced_other_side'] = True
+
+        # Kostenlose Kalibrier-Diagnose fürs Log (Δ mm zwischen Kamera L und R)
+        mm_here = self.sm.pixel_to_mm(side, cx, cy)
+        mm_other = self.sm.pixel_to_mm(other_side, best_shot['pos'][0], best_shot['pos'][1])
+        delta_txt = ""
+        if mm_here and mm_other:
+            delta_mm = math.hypot(mm_here[0] - mm_other[0], mm_here[1] - mm_other[1])
+            delta_txt = f" | Δ {delta_mm:.2f}mm"
+
+        self.log(
+            side,
+            f"🤝 Staffelstab übernommen (bekannter Treffer von {other_side.upper()}): "
+            f"Abweichung {best_dist_px:.1f}px{delta_txt} -> nur maskiert (Score-Lock bleibt!)."
+        )
+        return True
+
     def detect_new_shot(self, frame, side):
         current_caliber_radius = self.get_caliber_radius(side)
         state = self.sm.state_left if side == 'left' else self.sm.state_right
@@ -1047,7 +1092,8 @@ class TargetDetector:
         
         if self.ausloeser_durch_erschuetterung or len(contours) > 0:
             # ---> NEU: 3 Nachkommastellen <---
-            self.log(side, f"Analysiere Konturen... (Neuer Zuwachs: {change_percent:.3f}% | Konturen: {len(contours)})")
+            #self.log(side, f"Analysiere Konturen... (Neuer Zuwachs: {change_percent:.3f}% | Konturen: {len(contours)})")
+            self.log(side, f"Analysiere Konturen... (Neuer Zuwachs: {change_percent:.3f}% | Ungedämpft: {unfiltered_change_percent:.3f}% | Konturen: {len(contours)})")
 
         for c_idx, cnt in enumerate(contours):
             area = cv2.contourArea(cnt)
@@ -1559,7 +1605,13 @@ class TargetDetector:
                             # ---> NEU: Maske trotzdem updaten, damit der Riss im nächsten Frame ignoriert wird! <---
                             update_mask_only = True 
                             break
-                            
+                
+                # 1b. Staffelstab-Check (NUR bei kamera_kopplung = yes)
+                if is_new and getattr(self.sm, 'kamera_kopplung', False):
+                    if self._match_coupled_shot(side, cx, cy, current_caliber_radius):
+                        is_new = False
+                        update_mask_only = True
+                    
                 # 2. Prüfung gegen Fragmente aus DIESEM Frame -> Großzügig (0.95), um Sichel-Risse abzuwürgen
                 if is_new:
                     clipping_factor_current = self.clipping_factor_current
@@ -1671,8 +1723,9 @@ class TargetDetector:
                 # --------------------------------------------------
 
                 # Alte Schüsse als "nicht mehr neu" markieren
+                coupled = getattr(self.sm, 'kamera_kopplung', False)
                 for s in self.sm.shots:
-                    if s['side'] == side:
+                    if coupled or s['side'] == side:
                         s['is_new'] = False
 
                 # Vor der Schleife: Config einmal auslesen (Performance)
@@ -1689,7 +1742,8 @@ class TargetDetector:
                     shot = self.sm.add_shot(side, sd['cx'], sd['cy'], cv_data=sd)
                     
                     # 2. Werte für den Log-Ausdruck berechnen (Lesbar)
-                    shot_num = sum(1 for s in self.sm.shots if s['side'] == side)
+                    #shot_num = sum(1 for s in self.sm.shots if s['side'] == side)
+                    shot_num = len(self.sm.shots) if coupled else sum(1 for s in self.sm.shots if s['side'] == side)
                     durchmesser_mm = (shot.get('mec_radius', 0.0) * 2) / avg_px_pro_mm if avg_px_pro_mm > 0 else 0
                     
                     # Die siegreiche Methode UND das Fragment auslesen
