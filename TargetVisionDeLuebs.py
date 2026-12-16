@@ -168,7 +168,7 @@ class TargetTracker:
             self.still_buffers['right'].clear()
             return
 
-        # Warten bis stabil (beim Start oder nach Bewegung)
+        # Warten bis stabil (beim Start, nach Reset oder nach Bewegung)
         if not st_l.is_moving and st_l.is_initialized:
             return
 
@@ -210,7 +210,13 @@ class TargetTracker:
                 self.log("RIGHT", f"🔀 Relais umgeschaltet (Ref-L {conf_l*100:.1f}%): Initial-Referenz RECHTS gespeichert.", True)
             return
 
+        print(
+            f"[RELAIS-WEICHE] Stabil nach {st_l.stillness_frames} Frames | "
+            f"init(L:{st_l.is_initialized}, R:{st_r.is_initialized}) | "
+            f"aktiv vorher: {self.active_relay_side.upper()}"
+        )
         conf_r = self._ref_confidence(clean_r, self.detector.ref_right)
+        print(f"[RELAIS-CONF] L={conf_l*100:.1f}% | R={conf_r*100:.1f}% | Limit={CONF_MIN*100:.0f}%")
         if max(conf_l, conf_r) < CONF_MIN:
             self.log("SYSTEM", f"⚠️ Relais-Weiche unsicher (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%) -> Ignoriere Frame.")
             return
@@ -802,6 +808,13 @@ class TargetTracker:
             
         # Den cleveren Reset (inkl. Auto-Park-Erkennung) im StateManager aufrufen
         self.sm.reset_match(side, frame_l, frame_r)
+
+        # Im Relais-Modus steuert state_left die gemeinsame Ruhephase -> sauber neu anstoßen
+        if getattr(self, 'is_shared_relay_source', False) and self.sm.state_left:
+            self.sm.state_left.is_moving = True
+            self.sm.state_left.still_counter = 0
+            self.still_buffers['left'].clear()
+            self.still_buffers['right'].clear()
         
         self.log(side, "MANUELLER RESET ausgelöst.", True)
         self.log(side, "-" * 60)
@@ -1742,12 +1755,25 @@ class TargetTracker:
             if getattr(self, 'is_shared_relay_source', False):
                 if new_l:
                     self.process_relay_frame(frame_l, frame_r)
-                if self.active_relay_side == 'left':
-                    self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
-                    frame_r = self.last_frame_r if self.last_frame_r is not None else frame_r
-                else:
-                    self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
-                    frame_l = self.last_frame_l if self.last_frame_l is not None else frame_l
+                is_stable = not self.sm.state_left.is_moving
+                if is_stable:
+                    if self.active_relay_side == 'left':
+                        self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
+                    else:
+                        self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
+
+
+                ##DEBUG START
+                #debug_state = (self.active_relay_side, is_stable, self.last_frame_l is not None, self.last_frame_r is not None)
+                #if getattr(self, '_last_relay_debug', None) != debug_state:
+                #    self._last_relay_debug = debug_state
+                #    print(
+                #        f"[RELAIS-GUI] aktiv={self.active_relay_side.upper()} | "
+                #        f"stabil={is_stable} | "
+                #        f"freeze_buf(L:{self.last_frame_l is not None}, R:{self.last_frame_r is not None})"
+                #    )
+                ##DEBUG ENDE
+                    
             else:
                 if self.nutze_kamera_links and new_l:
                     self.process_camera(frame_l, self.sm.state_left)
