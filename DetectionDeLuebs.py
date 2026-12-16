@@ -240,7 +240,64 @@ class TargetDetector:
 
         return thresh_raw
         
-        
+    
+    def _log_color_bonus_diagnostics(self, side, shot_num, cx, cy, radius, current_normalized, thresh_new):
+        """
+        ELA-Diagnose (nur bei farb_bonus_aktiv = yes):
+        Misst Ist-RGB, Farb-Distanz, effektiven Faktor und Brightness-Gate direkt auf den Trefferpixeln.
+        """
+        if current_normalized is None or len(current_normalized.shape) != 3:
+            return
+
+        h, w = current_normalized.shape[:2]
+        r_int = max(1, int(math.ceil(radius)))
+        x1, y1 = max(0, int(cx) - r_int), max(0, int(cy) - r_int)
+        x2, y2 = min(w, int(cx) + r_int + 1), min(h, int(cy) + r_int + 1)
+        if x2 <= x1 or y2 <= y1:
+            return
+
+        roi_mask = np.zeros((y2 - y1, x2 - x1), dtype=np.uint8)
+        cv2.circle(roi_mask, (int(round(cx - x1)), int(round(cy - y1))), max(1, int(round(radius))), 255, -1)
+
+        # Bevorzugt exakt die neu erkannten Loch-Pixel im Kaliberkreis; Fallback: voller Kreis
+        hole_mask = (roi_mask > 0) & (thresh_new[y1:y2, x1:x2] > 0)
+        if not np.any(hole_mask):
+            hole_mask = (roi_mask > 0)
+        if not np.any(hole_mask):
+            return
+
+        bg_sec = 'Hintergrund_Links' if side == 'left' else 'Hintergrund_Rechts'
+        r_tgt = self.config.getint(bg_sec, 'rgb_r')
+        g_tgt = self.config.getint(bg_sec, 'rgb_g')
+        b_tgt = self.config.getint(bg_sec, 'rgb_b')
+        sum_tgt = float(r_tgt + g_tgt + b_tgt) or 1.0
+        target_norm = np.array([b_tgt / sum_tgt, g_tgt / sum_tgt, r_tgt / sum_tgt], dtype=np.float32)
+
+        pixels_bgr = current_normalized[y1:y2, x1:x2][hole_mask].astype(np.float32)
+        px_sum = np.sum(pixels_bgr, axis=1, keepdims=True)
+        px_sum_safe = np.where(px_sum == 0, 1.0, px_sum)
+        px_norm = pixels_bgr / px_sum_safe
+
+        dist = np.linalg.norm(px_norm - target_norm, axis=1) * 1000.0
+        limit = self.farb_bonus_limit if self.farb_bonus_limit > 0 else 1.0
+        mult = np.clip((1.0 - (dist / limit)) * 1.15, 0.0, 1.0)
+        if self.farb_bonus_kurve != 1.0:
+            mult = mult ** self.farb_bonus_kurve
+
+        gate = np.clip((px_sum[:, 0] - 30.0) / 60.0, 0.0, 1.0)
+        eff = mult * gate
+
+        b_med, g_med, r_med = np.median(pixels_bgr, axis=0)
+        self.log(
+            side,
+            f"🎨 Farb-Diagnose #{shot_num:>2d}: "
+            f"Ist-RGB({int(round(r_med)):>3d},{int(round(g_med)):>3d},{int(round(b_med)):>3d}) vs. "
+            f"Soll-RGB({r_tgt:>3d},{g_tgt:>3d},{b_tgt:>3d}) | "
+            f"Dist: Med {np.median(dist):>5.1f} ({np.min(dist):.0f}..{np.max(dist):.0f}) | "
+            f"Faktor: {np.median(eff):.2f} (Gate: {np.median(gate):.2f})"
+        )
+
+    
     # =========================================================================
     # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
     # =========================================================================
@@ -1766,6 +1823,13 @@ class TargetDetector:
                     ziel_right = f" - Ziel X:{shot['cx']:>6.2f} Y:{shot['cy']:>6.2f} -> Score: {cv_score_str} | {winner_method:<36} | MEC-Ø: {durchmesser_mm:>5.2f}mm 💥"
                     
                     self.log(side, f"{padded_left}{ziel_right}")
+
+                    if self.farb_bonus_aktiv:
+                        self._log_color_bonus_diagnostics(
+                            side, shot_num, sd['cx'], sd['cy'],
+                            sd.get('cal_radius', current_caliber_radius),
+                            current_normalized, thresh_new
+                        )
                     
                 self.log(side, f"🎯 {len(new_shots_found_this_frame)} neue(r) Treffer bestätigt!", True)
             

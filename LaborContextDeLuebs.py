@@ -59,6 +59,7 @@ class FrameContext:
     history_mask: np.ndarray
     diff_image: np.ndarray
     diff_gesamt_image: np.ndarray
+    masks_snapshot: Dict[str, Optional[np.ndarray]] = field(default_factory=dict)
     
     #Nur Dummy Fallback-Werte:
     # ---> NEU: Optische Parameter für den Renderer <---
@@ -93,14 +94,16 @@ class LaborContext:
     def __init__(self, config, datei_manager):
         self.config = config
         self.dm = datei_manager
-        self.frame_cache: Dict[str, Dict[int, FrameContext]] = {'left': {}, 'right': {}}
+        #self.frame_cache: Dict[str, Dict[int, FrameContext]] = {'left': {}, 'right': {}}
+        self.frame_cache: Dict[str, Dict[int, FrameContext]] = {'left': {}, 'right': {}, 'coupled': {}}
         self.current_side: str = 'left'
         self.current_frame_idx: int = 0
         self.orig_files: List[str] = []
         self.original_match_data: Optional[Dict] = None
 
     def reset(self):
-        self.frame_cache = {'left': {}, 'right': {}}
+        #self.frame_cache = {'left': {}, 'right': {}}
+        self.frame_cache: Dict[str, Dict[int, FrameContext]] = {'left': {}, 'right': {}, 'coupled': {}}
 
     def _inject_historical_data(self, d_sm, match_data):
         """ELA: Füttert einen frischen StateManager mit Nullpunkten UND historischen Schüssen aus dem ZIP."""
@@ -216,42 +219,69 @@ class LaborContext:
         d_dm = DummyDateiManager(app)
         d_sm = StateManager(self.config, d_dm)
         detector = TargetDetector(self.config, d_dm, d_sm, app.print_log)
-        if self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False):
-            return self._process_frames_coupled(app, target_idx, side, side_origs, all_files, get_img_func, d_dm, d_sm, detector)
-        
-        # 1. ZUERST die Engine das Bild laden lassen (Dabei zentriert sie sich automatisch)
-        ref_name = next((f for f in all_files if f"referenz_{side}" in f), None)
-        if not ref_name: 
-            return None
-            
-        ref_img = get_img_func(ref_name)
-        detector.set_reference_image(ref_img, side)
 
-        # 2. DANACH zwingen wir der Engine unsere historischen/WASD-Metadaten auf!
+        coupled = self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
+        active_sides = ['left', 'right'] if coupled else [side]
+        cache_bucket = self.frame_cache['coupled' if coupled else side]
+
+        # 1. Referenzen für alle aktiven Seiten laden
+        ref_imgs = {}
+        for s in active_sides:
+            r_name = next((f for f in all_files if f"referenz_{s}" in f), None)
+            if r_name:
+                ref_imgs[s] = get_img_func(r_name)
+                detector.set_reference_image(ref_imgs[s], s)
+
+        active_state = d_sm.state_left if side == 'left' else d_sm.state_right
+        if side not in ref_imgs or active_state is None:
+            return None
+
+        # 2. Historische Daten & Nullpunkte aus dem Match injizieren
         if self.original_match_data:
             self._inject_historical_data(d_sm, self.original_match_data)
-            cx, cy = d_sm.nullpunkts.get(side, (0, 0))
-            if cx or cy:
-                app.print_log("SYSTEM", f"🎯 Aktiver Nullpunkt {side.upper()} (aus Match-Daten): X:{cx:.2f} Y:{cy:.2f}")
+            for s in active_sides:
+                np_s = d_sm.nullpunkts.get(s)
+                if np_s and (np_s[0] or np_s[1]):
+                    app.print_log("SYSTEM", f"🎯 Aktiver Nullpunkt {s.upper()} (aus Match-Daten): X:{np_s[0]:.2f} Y:{np_s[1]:.2f}")
 
         # ==========================================================
         # ---> SONDERFALL: INDEX 0 (REFERENZBILD) <---
         # ==========================================================
-        if target_idx == -1: # Wenn der User in der GUI auf Index 0 klickt, übermittelt er target_idx = -1
-            app.print_log("SYSTEM", f"Zeige initialen Zustand für Kamera {side.upper()}.\n")
+        if target_idx == -1:
+            modus_txt = " (Gekoppelt)" if coupled else ""
+            app.print_log("SYSTEM", f"Zeige initialen Zustand für Kamera {side.upper()}{modus_txt}.\n")
             return self._build_reference_context(app, side, all_files, get_img_func, d_dm, d_sm, detector)
 
         # ==========================================================
         # ---> NORMALE BILDER (INDEX > 0) <---
         # ==========================================================
-        startmask_name = next((f for f in all_files if f"cumulative_startmask_{side}" in f), None)
-        startmask_gray = None
-        if startmask_name:
-            startmask_bgr = get_img_func(startmask_name)
-            startmask_gray = cv2.cvtColor(startmask_bgr, cv2.COLOR_BGR2GRAY)
-            state = d_sm.state_left if side == 'left' else d_sm.state_right
-            state.cumulative_mask = startmask_gray
-            app.print_log(None, f"[SYSTEM] Fortsetzung erkannt! Start-Maske für {side} geladen.")
+        # 3. Startmasken (Fortsetzung) für alle aktiven Seiten laden
+        for s in active_sides:
+            sm_name = next((f for f in all_files if f"cumulative_startmask_{s}" in f), None)
+            state_s = d_sm.state_left if s == 'left' else d_sm.state_right
+            if sm_name and state_s is not None:
+                state_s.cumulative_mask = cv2.cvtColor(get_img_func(sm_name), cv2.COLOR_BGR2GRAY)
+                app.print_log(None, f"[SYSTEM] Fortsetzung erkannt! Start-Maske für {s} geladen.")
+
+        # 4. Zeitleiste & Ziel-Index bestimmen (einzeln vs. global chronologisch)
+        if coupled:
+            target_file = side_origs[target_idx]
+            if target_file not in app.orig_files:
+                return None
+            timeline_files = app.orig_files
+            run_target_idx = timeline_files.index(target_file)
+        else:
+            timeline_files = side_origs
+            run_target_idx = target_idx
+
+        # Pro-Seite Frame-Nummer vorab zuordnen (deterministisch auch nach Cache-Sprüngen)
+        side_counts = {'left': 0, 'right': 0}
+        timeline_meta = []
+        for fname in timeline_files:
+            f_side = ('left' if 'left' in fname else 'right') if coupled else side
+            side_counts[f_side] += 1
+            timeline_meta.append((fname, f_side, side_counts[f_side]))
+
         # =========================================================================
         # ---> DIE ZEITMASCHINE (LAZY CACHE SEARCH) <---
         # Wir suchen rückwärts nach dem nächsten bekannten Bild im Cache.
@@ -259,42 +289,52 @@ class LaborContext:
         # Bilder 1 bis 44 und setzen die Engine nahtlos bei Bild 46 fort.
         # HINWEIS: Wenn der Detail-Export an ist, stoppen wir absichtlich ein Bild früher 
         # (target_idx - 1), um das Zielbild zwingend FRISCH mit allen Subpixeln zu rendern!
-        # =========================================================================            
+        # =========================================================================  
+        # 5. Zeitmaschine (Lazy-Cache-Suche)
         detail_export = self.config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False)
-        start_search_idx = target_idx - 1 if detail_export else target_idx
-        
+        start_search_idx = run_target_idx - 1 if detail_export else run_target_idx
+
         best_cached_idx = -1
         for i in range(start_search_idx, -1, -1):
-            if i in self.frame_cache[side]:
+            if i in cache_bucket:
                 best_cached_idx = i
                 break
-                
+
         start_idx = 0
         if best_cached_idx >= 0:
-            cached_ctx = self.frame_cache[side][best_cached_idx]
-            
+            cached_ctx = cache_bucket[best_cached_idx]
             d_sm.shots = copy.deepcopy(cached_ctx.shots)
-            temp_state = d_sm.state_left if side == 'left' else d_sm.state_right
-            temp_state.cumulative_mask = self._safe_copy(cached_ctx.diff_gesamt_image)
-            
-            d_dm.debug_images[f"diff_letzter_treffer_{side}"] = self._safe_copy(cached_ctx.diff_image)
-            d_dm.debug_images[f"letzte_abrisskante_{side}"] = self._safe_copy(cached_ctx.abrisskante)
-            
+            for s in d_sm.shots:
+                s.pop('projected_pos', None)
+
+            for s in active_sides:
+                state_s = d_sm.state_left if s == 'left' else d_sm.state_right
+                if state_s is not None and s in cached_ctx.masks_snapshot:
+                    state_s.cumulative_mask = self._safe_copy(cached_ctx.masks_snapshot[s])
+
             start_idx = best_cached_idx + 1
-            if start_idx <= target_idx:
+            if start_idx <= run_target_idx:
                 app.print_log("SYSTEM", f"⚡ Lazy-Cache: Überspringe die ersten {start_idx} Bilder, setze Zeitreise bei Bild #{start_idx + 1} fort...")
 
-        frames_zu_rechnen = (target_idx + 1) - start_idx
+        frames_zu_rechnen = (run_target_idx + 1) - start_idx
         if frames_zu_rechnen >= 10:
             app.update_frame_title(f"⏳ [Zeitreise] Berechne größere Distanz ({frames_zu_rechnen} Frames)... Bitte warten.")
         app.root.update()
-        
-        for i in range(start_idx, target_idx + 1):
-            img = get_img_func(side_origs[i])
-            
-            d_dm.debug_images.pop(f"diff_letzter_treffer_{side}", None)
-            d_dm.debug_images.pop(f"diff_letzte_verworfene_auswertung_{side}", None)
-            d_dm.debug_images.pop(f"letzte_abrisskante_{side}", None)
+
+        # 6. Gemeinsame Replay-Schleife
+        for i in range(start_idx, run_target_idx + 1):
+            fname, f_side, f_num = timeline_meta[i]
+            temp_state = d_sm.state_left if f_side == 'left' else d_sm.state_right
+            if f_side not in ref_imgs or temp_state is None:
+                continue
+
+            is_target = (i == run_target_idx)
+            img = get_img_func(fname)
+            ref_img = ref_imgs[f_side]
+
+            d_dm.debug_images.pop(f"diff_letzter_treffer_{f_side}", None)
+            d_dm.debug_images.pop(f"diff_letzte_verworfene_auswertung_{f_side}", None)
+            d_dm.debug_images.pop(f"letzte_abrisskante_{f_side}", None)
 
             # =========================================================================
             # ---> DER ZEITMASCHINEN-FIX (DAS MASKEN-PARADOXON) <---
@@ -303,34 +343,34 @@ class LaborContext:
             # Macht man das danach, ist das neue Loch schon in der Maske, und der Renderer 
             # würde den gerade gemachten Schuss in Ansicht 4 aus Versehen wegradieren.
             # =========================================================================
-            temp_state = d_sm.state_left if side == 'left' else d_sm.state_right
-            if temp_state.cumulative_mask is not None:
-                history_mask = temp_state.cumulative_mask.copy()
-            else:
-                history_mask = np.zeros(img.shape[:2], dtype=np.uint8)
 
-            if i == target_idx:
-                app.print_log(None, "\n" + "▼"*70)
-                app.print_log(None, f"███  START DER LIVE-ANALYSE FÜR BILD-AUFNAHME ({i+1})  ███")
-                app.print_log(None, "▼"*70)
+            history_mask = (
+                temp_state.cumulative_mask.copy()
+                if temp_state.cumulative_mask is not None
+                else np.zeros(img.shape[:2], dtype=np.uint8)
+            )
+
+            if is_target:
+                app.print_log(None, "\n" + "▼" * 70)
+                tag = f"[GEKOPPELT] ({f_side.upper()} #{f_num})" if coupled else f"({f_num})"
+                app.print_log(None, f"███  START DER LIVE-ANALYSE FÜR BILD-AUFNAHME {tag}  ███")
+                app.print_log(None, "▼" * 70)
                 detector.detail_export_aktiv = detail_export
             else:
-                app.print_log(None, f"\n--- BILD #{i+1} ".ljust(61, "-"))
+                prefix = f"[GEKOPPELT] {f_side.upper()} #{f_num} ({os.path.basename(fname)})" if coupled else f"BILD #{f_num}"
+                app.print_log(None, f"\n--- {prefix} ".ljust(65, "-"))
                 detector.detail_export_aktiv = False
-                    
+
             shots_before = len(d_sm.shots)
-            detector.detect_new_shot(img, side)
+            detector.detect_new_shot(img, f_side)
             shots_after = len(d_sm.shots)
-            
+
             for j in range(shots_before, shots_after):
-                d_sm.shots[j]['labor_frame_num'] = i + 1
-                
-            dx, dy = detector.last_shift.get(side, (0, 0))
-            live_img = img.copy()
-            clean_live_img = img.copy()
-            if dx != 0 or dy != 0:
-                live_img = detector._shift_image_exact(live_img, dx, dy)
-                clean_live_img = detector._shift_image_exact(clean_live_img, dx, dy)
+                d_sm.shots[j]['labor_frame_num'] = f_num
+
+            dx, dy = detector.last_shift.get(f_side, (0, 0))
+            live_img = detector._shift_image_exact(img, dx, dy) if (dx != 0 or dy != 0) else img.copy()
+            clean_live_img = live_img.copy()
 
             # =========================================================================
             # ---> DIE RAM-DIÄT (SMART CACHING) <---
@@ -338,47 +378,49 @@ class LaborContext:
             # Bei Frames, über die wir beim Fast-Forward nur unsichtbar drüberspulen (i != target_idx), 
             # schneiden wir diesen Daten-Ballast rigoros ab.
             # NUR das aktuell sichtbare Ziel-Bild behält seine VIP-Detaildaten.
-            # =========================================================================                
+            # =========================================================================   
+            # RAM-Diät + ggf. Projektion fremder Treffer für diesen Frame
             cache_shots = copy.deepcopy(d_sm.shots)
-            if i != target_idx:
+            if not is_target:
                 for s in cache_shots:
                     s.pop('score_export_details', None)
-            
-            raw_diff = None
-            thresh_raw = None
-            color_dist = None
-            color_multiplier = None
+            if coupled:
+                for s in cache_shots:
+                    if s.get('side') != f_side:
+                        proj = d_sm.project_point(s['side'], s['pos'][0], s['pos'][1], f_side)
+                        if proj is not None:
+                            s['projected_pos'] = proj
 
+            raw_diff = thresh_raw = color_dist = color_multiplier = None
+            
             # =========================================================================
             # ---> LAZY EVALUATION (MODUS 4 / RAW-DIFF) <---
             # Wir nutzen die offizielle Engine-Methode (keine Redundanz!), fordern aber 
             # mit return_details=True die internen Matrizen (raw_diff, color) an!
-            # =========================================================================            
-            if i == target_idx and len(ref_img.shape) == 3:
+            # =========================================================================
+            if is_target and len(ref_img.shape) == 3:
                 thresh_raw, raw_diff, color_dist, color_multiplier = detector.get_diff_details(
-                    img, side, known_shift=(dx, dy)
+                    img, f_side, known_shift=(dx, dy)
                 )
 
-            # ---> NEU: Optische Parameter aus dem Detector holen <---
-            lc = detector.lens_cache.get(side, {})
-            
-            # ---> NEU: Nullpunkt für diesen Frame auslesen <---
-            #np_frame = temp_state.nullpunkt_px if temp_state and hasattr(temp_state, 'nullpunkt_px') else None
-            np_frame = d_sm.nullpunkts.get(side)
-            
-            #print(f"🛑 DEBUG CONTEXT [Bild {i}]: Hole Nullpunkt aus StateManager -> {np_frame}") # <--- NEU
-            
-            ctx = FrameContext(
-                frame_number=i,
+            masks_snap = {}
+            for s in active_sides:
+                state_s = d_sm.state_left if s == 'left' else d_sm.state_right
+                if state_s is not None:
+                    masks_snap[s] = self._safe_copy(state_s.cumulative_mask)
+
+            lc = detector.lens_cache.get(f_side, {})
+            cache_bucket[i] = FrameContext(
+                frame_number=f_num - 1,
                 shots=cache_shots,
                 orig_img=img.copy(),
-                ref_img=ref_img.copy() if ref_img is not None else np.zeros_like(img),
+                ref_img=ref_img.copy(),
                 live_img=live_img,
                 clean_live_img=clean_live_img,
-                history_mask=self._safe_copy(history_mask), 
-                diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{side}")),
-                diff_gesamt_image=self._safe_copy(temp_state.cumulative_mask), 
-                
+                history_mask=self._safe_copy(history_mask),
+                diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{f_side}")),
+                diff_gesamt_image=self._safe_copy(temp_state.cumulative_mask),
+                masks_snapshot=masks_snap,
                 px_x=lc.get('px_x', 5.0),
                 px_y=lc.get('px_y', 5.0),
                 korrektur=lc.get('korr', 0.0),
@@ -387,19 +429,16 @@ class LaborContext:
                 lens_cy=lc.get('lens_cy', 360.0),
                 r_limit_mm=lc.get('r_limit_mm', 25.0),
                 kaliber_mm=detector.caliber_durchmesser,
-                nullpunkt=np_frame,  
-                
-                abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{side}")),
+                nullpunkt=d_sm.nullpunkts.get(f_side),
+                abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{f_side}")),
                 raw_diff=self._safe_copy(raw_diff),
                 thresh_raw=self._safe_copy(thresh_raw),
                 color_dist=self._safe_copy(color_dist),
                 color_multiplier=self._safe_copy(color_multiplier),
-                shift_vector=detector.last_shift.get(side, (0, 0)),
+                shift_vector=(dx, dy),
                 log_text=app.log_text.get("1.0", tk.END),
                 is_cached_run=False
             )
-            self.frame_cache[side][i] = ctx
-
 
         # =========================================================================
         # ---> DER FALLBACK REPARATUR-TRUPP (0-ms CACHE RESTORE) <---
@@ -409,165 +448,22 @@ class LaborContext:
         # aus Performance-Gründen übersprungen hatten (sie sind None), müssen wir sie 
         # jetzt in Millisekunden NACHBERECHNEN, weil der User genau dieses Bild ansteuert!
         # =========================================================================
-        if start_idx > target_idx:
-            ctx = self.frame_cache[side][target_idx]
-            
+        # 7. 0-ms Cache-Restore (inkl. Lazy-Nachberechnung von Ansicht 4)
+        if start_idx > run_target_idx:
+            ctx = cache_bucket[run_target_idx]
             if ctx.raw_diff is None and len(ctx.ref_img.shape) == 3:
                 ctx.thresh_raw, ctx.raw_diff, ctx.color_dist, ctx.color_multiplier = detector.get_diff_details(
                     ctx.orig_img, side, known_shift=ctx.shift_vector
                 )
-                #if cdx != 0 or cdy != 0:
-                #    norm_live = detector._shift_image_exact(norm_live, cdx, cdy)
-                #
-                #lazy_thresh, lazy_raw, lazy_cdist, lazy_cmult = detector.calculate_raw_diff_mask(
-                #    ref_blur, norm_live, side, return_details=True
-                #)
-                #
-                #ctx.raw_diff = lazy_raw
-                #ctx.thresh_raw = lazy_thresh
-                #ctx.color_dist = lazy_cdist
-                #ctx.color_multiplier = lazy_cmult
-            
-            cached_log = ctx.log_text
-            if cached_log:
-                app.log_text.insert(tk.END, cached_log.rstrip('\n') + '\n')
-            
-            app.print_log(None, "\n" + "▼"*70)
-            app.print_log(None, f"███  BILD #{target_idx+1} DIREKT AUS DEM CACHE GELADEN (0 ms)  ███")
-            app.print_log(None, "▼"*70)
-            
-        return self.frame_cache[side][target_idx]
+            if ctx.log_text:
+                app.log_text.insert(tk.END, ctx.log_text.rstrip('\n') + '\n')
+            app.print_log(None, "\n" + "▼" * 70)
+            app.print_log(None, f"███  BILD #{target_idx + 1} DIREKT AUS DEM CACHE GELADEN (0 ms)  ███")
+            app.print_log(None, "▼" * 70)
 
-    def _process_frames_coupled(self, app, target_idx, side, side_origs, all_files, get_img_func, d_dm, d_sm, detector):
-        """
-        ELA-Replay für kamera_kopplung = yes:
-        Lädt beide Referenzen/Startmasken und spielt alle Bilder beider Kameras
-        chronologisch bis zum gewählten Zielbild (side_origs[target_idx]) durch.
-        """
-        # 1. Beide Referenzen laden (soweit im ZIP vorhanden)
-        ref_imgs = {}
-        for s in ['left', 'right']:
-            r_name = next((f for f in all_files if f"referenz_{s}" in f), None)
-            if r_name:
-                ref_imgs[s] = get_img_func(r_name)
-                detector.set_reference_image(ref_imgs[s], s)
+        return cache_bucket[run_target_idx]
 
-        if side not in ref_imgs:
-            return None
 
-        # 2. Historische Daten & Nullpunkte beider Seiten aus dem Match injizieren
-        if self.original_match_data:
-            self._inject_historical_data(d_sm, self.original_match_data)
-            for s in ['left', 'right']:
-                np_s = d_sm.nullpunkts.get(s)
-                if np_s and (np_s[0] or np_s[1]):
-                    app.print_log("SYSTEM", f"🎯 Aktiver Nullpunkt {s.upper()} (aus Match-Daten): X:{np_s[0]:.2f} Y:{np_s[1]:.2f}")
-
-        # Sonderfall Index 0 (Referenzbild)
-        if target_idx == -1:
-            app.print_log("SYSTEM", f"Zeige initialen Zustand für Kamera {side.upper()} (Gekoppelt).\n")
-            return self._build_reference_context(app, side, all_files, get_img_func, d_dm, d_sm, detector)
-
-        # 3. Startmasken (Fortsetzung) für beide Seiten laden
-        for s in ['left', 'right']:
-            sm_name = next((f for f in all_files if f"cumulative_startmask_{s}" in f), None)
-            state_s = d_sm.state_left if s == 'left' else d_sm.state_right
-            if sm_name and state_s:
-                state_s.cumulative_mask = cv2.cvtColor(get_img_func(sm_name), cv2.COLOR_BGR2GRAY)
-                app.print_log(None, f"[SYSTEM] Fortsetzung erkannt! Start-Maske für {s} geladen.")
-
-        # 4. Chronologische Gesamtliste bis zum Zielbild bestimmen
-        target_file = side_origs[target_idx]
-        if target_file not in app.orig_files:
-            return None
-        global_end = app.orig_files.index(target_file)
-        replay_files = app.orig_files[:global_end + 1]
-
-        detail_export = self.config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False)
-        side_frame_counter = {'left': 0, 'right': 0}
-
-        for idx_g, fname in enumerate(replay_files):
-            f_side = 'left' if 'left' in fname else 'right'
-            if f_side not in ref_imgs:
-                continue
-
-            side_frame_counter[f_side] += 1
-            is_target = (idx_g == global_end)
-            img = get_img_func(fname)
-
-            d_dm.debug_images.pop(f"diff_letzter_treffer_{f_side}", None)
-            d_dm.debug_images.pop(f"diff_letzte_verworfene_auswertung_{f_side}", None)
-            d_dm.debug_images.pop(f"letzte_abrisskante_{f_side}", None)
-
-            temp_state = d_sm.state_left if f_side == 'left' else d_sm.state_right
-            if is_target:
-                history_mask = temp_state.cumulative_mask.copy() if temp_state.cumulative_mask is not None else np.zeros(img.shape[:2], dtype=np.uint8)
-                app.print_log(None, "\n" + "▼"*70)
-                app.print_log(None, f"███  START DER LIVE-ANALYSE [GEKOPPELT] ({f_side.upper()} #{side_frame_counter[f_side]})  ███")
-                app.print_log(None, "▼"*70)
-                detector.detail_export_aktiv = detail_export
-            else:
-                app.print_log(None, f"\n--- [GEKOPPELT] {f_side.upper()} #{side_frame_counter[f_side]} ({os.path.basename(fname)}) ".ljust(65, "-"))
-                detector.detail_export_aktiv = False
-
-            shots_before = len(d_sm.shots)
-            detector.detect_new_shot(img, f_side)
-            shots_after = len(d_sm.shots)
-
-            for j in range(shots_before, shots_after):
-                d_sm.shots[j]['labor_frame_num'] = side_frame_counter[f_side]
-
-            if is_target:
-                dx, dy = detector.last_shift.get(side, (0, 0))
-                live_img = detector._shift_image_exact(img, dx, dy) if (dx != 0 or dy != 0) else img.copy()
-                clean_live_img = live_img.copy()
-
-                raw_diff = thresh_raw = color_dist = color_multiplier = None
-                ref_img = ref_imgs[side]
-                if len(ref_img.shape) == 3:
-                    thresh_raw, raw_diff, color_dist, color_multiplier = detector.get_diff_details(
-                        img, side, known_shift=(dx, dy)
-                    )
-
-                shots_snapshot = copy.deepcopy(d_sm.shots)
-                for s in shots_snapshot:
-                    if s.get('side') != side:
-                        proj = d_sm.project_point(s['side'], s['pos'][0], s['pos'][1], side)
-                        if proj is not None:
-                            s['projected_pos'] = proj
-
-                lc = detector.lens_cache.get(side, {})
-                return FrameContext(
-                    frame_number=target_idx,
-                    shots=shots_snapshot,
-                    # ... der Rest bleibt 1:1 unverändert
-                    #shots=copy.deepcopy(d_sm.shots),
-                    orig_img=img.copy(),
-                    ref_img=ref_img.copy(),
-                    live_img=live_img,
-                    clean_live_img=clean_live_img,
-                    history_mask=self._safe_copy(history_mask),
-                    diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{side}")),
-                    diff_gesamt_image=self._safe_copy(temp_state.cumulative_mask),
-                    px_x=lc.get('px_x', 5.0),
-                    px_y=lc.get('px_y', 5.0),
-                    korrektur=lc.get('korr', 0.0),
-                    korr_r4=lc.get('korr_r4', 0.0),
-                    lens_cx=lc.get('lens_cx', 640.0),
-                    lens_cy=lc.get('lens_cy', 360.0),
-                    r_limit_mm=lc.get('r_limit_mm', 25.0),
-                    kaliber_mm=detector.caliber_durchmesser,
-                    nullpunkt=d_sm.nullpunkts.get(side),
-                    abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{side}")),
-                    raw_diff=self._safe_copy(raw_diff),
-                    thresh_raw=self._safe_copy(thresh_raw),
-                    color_dist=self._safe_copy(color_dist),
-                    color_multiplier=self._safe_copy(color_multiplier),
-                    shift_vector=(dx, dy),
-                    log_text=app.log_text.get("1.0", tk.END),
-                    is_cached_run=False
-                )
-        return None
 
     # =========================================================================
     # ---> DIE AUSGELAGERTEN GIGANTEN <---
