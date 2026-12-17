@@ -306,14 +306,8 @@ hough_param1 = 25
 hough_param2 = 4
 # Mindestfläche in Pixeln, die eine Farb/Helligkeitsänderung haben muss, um als Loch zu gelten.
 min_hole_area = 28
-# Anzahl veränderter Pixel im Bild, ab der eine Bewegung (Vibration/Fahrt) erkannt wird.
-motion_threshold = 2000
-# Farb/Helligkeits-Toleranz für die Bewegungserkennung.
-motion_tolerance = 40
 # Empfindlichkeit für Löcher (Referenz vs. Live).
 hit_tolerance = 20
-# Notbremse gegen Standbild/Ruckler in Prozent.
-max_image_change_percent = 5.0
 # 200-Punkte-Score-Ratio
 gesamt_anteil_am_200score = 0.667
 caliber_durchmesser = 4.5
@@ -346,6 +340,12 @@ fps_limit = 30
 kamera_bildrate = 30
 # Wie viele Frames am Stück absolute Ruhe herrschen muss, damit das Bild als "stabil" gilt.
 stillness_frames = 20
+# Anzahl veränderter Pixel im Bild, ab der eine Bewegung (Vibration/Fahrt) erkannt wird.
+motion_threshold = 2000
+# Farb/Helligkeits-Toleranz für die Bewegungserkennung.
+motion_tolerance = 40
+# Notbremse gegen Standbild/Ruckler in Prozent.
+max_image_change_percent = 5.0
 
 [Hintergrund_Links]
 rgb_r = 0
@@ -404,16 +404,16 @@ export_pfad = savegames/wmshot_export
     
         # 1. Sofort das Legacy-Mapping im RAM anwenden!
         config.apply_legacy_mapping()
-        # 2. Wenn etwas übersetzt wurde, updaten wir die physische config.ini direkt (Erhält Kommentare!)
-        if config.migrated_parameters:
+        # 2. Wenn etwas übersetzt wurde, updaten wir die physische config.ini direkt (Erhält Kommentare!)  # <--- BLEIBT SO
+        if config.migrated_parameters:  # <--- BLEIBT SO
             updates = {}
-            for sec, old_k, new_k, val in config.migrated_parameters:
-                if sec not in updates: updates[sec] = {}
-                updates[sec][new_k] = val
-                self.remove_ini_value(sec, old_k) # Alten Key physisch löschen
+            for old_sec, old_k, new_sec, new_k, val in config.migrated_parameters:
+                if new_sec not in updates: updates[new_sec] = {}
+                updates[new_sec][new_k] = val
+                self.remove_ini_value(old_sec, old_k) # Alten Key physisch löschen
             self.update_ini_file_bulk(updates) # Neuen Key physisch schreiben
             # Neu einlesen, damit alles zu 100% synchron ist
-            config.read(self.CONFIG_FILE, encoding='utf-8')
+            config.read(self.CONFIG_FILE, encoding='utf-8')  # <--- BLEIBT SO
 
         # --- AUTO-PATCH / MIGRATION ---
         needs_reload = False

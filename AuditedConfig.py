@@ -4,12 +4,15 @@ class AuditedConfigParser(configparser.ConfigParser):
     # =====================================================================
     # ---> NEU: DAS ZENTRALE LEGACY-WÖRTERBUCH (STRATEGIE C) <---
     # =====================================================================
-    LEGACY_MAPPING = {
+    LEGACY_MAPPING = {  # <--- BLEIBT SO
         'Erkennung': {
             'hybrid_discard_faktor': 'discard_big_hits',
-            'debug_subpixel_export': 'detail_export_aktiv'
+            'debug_subpixel_export': 'detail_export_aktiv',
+            'motion_threshold': ('Timing', 'motion_threshold'),
+            'motion_tolerance': ('Timing', 'motion_tolerance'),
+            'max_image_change_percent': ('Timing', 'max_image_change_percent'),
         }
-    }
+    }  # <--- BLEIBT SO
     
     def __init__(self, log_callback=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -20,21 +23,24 @@ class AuditedConfigParser(configparser.ConfigParser):
     def apply_legacy_mapping(self):
         """Übersetzt alte Parameternamen im RAM in die neuen, sauberen Namen."""
         
-        # 1. Das normale Dictionary-Mapping
-        for section, mapping in self.LEGACY_MAPPING.items():
-            if self.has_section(section):
-                for old_key, new_key in mapping.items():
-                    if self.has_option(section, old_key):
-                        val = self.get(section, old_key)
-                        if not self.has_option(section, new_key):
-                            self.set(section, new_key, val)
-                        self.remove_option(section, old_key)
-                        self.migrated_parameters.append((section, old_key, new_key, val))
-                        msg = f"🔧 LEGACY-MIGRATOR: Alter Parameter '{old_key}' in [{section}] wurde zu '{new_key}' übersetzt."
+        # 1. Das normale Dictionary-Mapping (inkl. Sektions-Umzug per Tupel)
+        for old_sec, mapping in self.LEGACY_MAPPING.items():
+            if self.has_section(old_sec):
+                for old_key, target in mapping.items():
+                    if self.has_option(old_sec, old_key):
+                        new_sec, new_key = target if isinstance(target, tuple) else (old_sec, target)
+                        val = self.get(old_sec, old_key)
+                        if not self.has_section(new_sec):
+                            self.add_section(new_sec)
+                        if not self.has_option(new_sec, new_key):
+                            self.set(new_sec, new_key, val)
+                        self.remove_option(old_sec, old_key)
+                        self.migrated_parameters.append((old_sec, old_key, new_sec, new_key, val))
+                        msg = f"🔧 LEGACY-MIGRATOR: '[{old_sec}] {old_key}' -> '[{new_sec}] {new_key}' verschoben/übersetzt."
                         if self.log_callback: self.log_callback(msg)
                         else: print(msg)
 
-        # 2. SONDERFALL: Linsen-Verzerrung (Fischauge) mit mathematischer Umrechnung
+        # 2. SONDERFALL: Linsen-Verzerrung (Fischauge) mit mathematischer Umrechnung  # <--- BLEIBT SO
         if self.has_section('Kameras'):
             for side in ['links', 'rechts']:
                 old_k_key = f'fischaugenkorrektur_{side}'
@@ -73,10 +79,10 @@ class AuditedConfigParser(configparser.ConfigParser):
                                 old_px_y = self.getfloat('Kameras', px_key_y)
                                 self.set('Kameras', px_key_y, str(round(old_px_y * faktor, 3)))
                             
-                        self.remove_option('Kameras', old_k_key)
-                        self.migrated_parameters.append(('Kameras', old_k_key, new_k_key, new_val))
+                        self.remove_option('Kameras', old_k_key)  # <--- BLEIBT SO
+                        self.migrated_parameters.append(('Kameras', old_k_key, 'Kameras', new_k_key, new_val))
                         
-                        msg = f"🔧 LEGACY-MIGRATOR: '{old_k_key}' ({val_float}) konvertiert (Kurve 1.5). px_pro_mm um {(1-faktor)*100:.2f}% verkleinert."
+                        msg = f"🔧 LEGACY-MIGRATOR: '{old_k_key}' ({val_float}) konvertiert (Kurve 1.5). px_pro_mm um {(1-faktor)*100:.2f}% verkleinert."  # <--- BLEIBT SO
                         if self.log_callback: self.log_callback(msg)
                         else: print(msg)
                     except ValueError:

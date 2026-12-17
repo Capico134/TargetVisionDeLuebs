@@ -50,9 +50,9 @@ class TargetDetector:
         self.discard_big_hits = self.config.getfloat('Erkennung', 'discard_big_hits', fallback=3.0)
         self.hough_min_faktor = self.config.getfloat('Erkennung', 'hough_min_faktor', fallback=0.85)
         self.hough_max_faktor = self.config.getfloat('Erkennung', 'hough_max_faktor', fallback=1.15)
-        self.ausloeser_durch_erschuetterung = self.config.getboolean('Erkennung', 'ausloeser_durch_erschuetterung', fallback=False)
-        self.max_image_change_percent = self.config.getfloat('Erkennung', 'max_image_change_percent', fallback=5.0)
-        #self.debug_alle_bilder_speichern = self.config.getboolean('Erkennung', 'debug_alle_bilder_speichern', fallback=False)
+        self.ausloeser_durch_erschuetterung = self.config.getboolean('Erkennung', 'ausloeser_durch_erschuetterung', fallback=False)  # <--- BLEIBT SO
+        self.max_image_change_percent = self.config.getfloat('Timing', 'max_image_change_percent', fallback=5.0)
+        #self.debug_alle_bilder_speichern = self.config.getboolean('Erkennung', 'debug_alle_bilder_speichern', fallback=False)  # <--- BLEIBT SO
         self.detail_export_aktiv = self.config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False) # <--- NEU
         self.ringwertung_aktiv = self.config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.ringwertung_nachkommastellen = self.config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1) # <--- HIER ERGÄNZEN

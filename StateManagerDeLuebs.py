@@ -72,11 +72,11 @@ class CameraState:
         # ---> NEU: Wir rufen die Lade-Funktion direkt hier auf! <---
         self.refresh_settings_from_config(config)
 
-    def refresh_settings_from_config(self, config):
+    def refresh_settings_from_config(self, config):  # <--- BLEIBT SO
         """Aktualisiert alle Live-Parameter für die Bewegung und den Hintergrund."""
-        self.motion_threshold = config.getint('Erkennung', 'motion_threshold')
-        self.motion_tolerance = config.getint('Erkennung', 'motion_tolerance', fallback=25)
-        self.stillness_frames = config.getint('Timing', 'stillness_frames')
+        self.motion_threshold = config.getint('Timing', 'motion_threshold', fallback=2000)
+        self.motion_tolerance = config.getint('Timing', 'motion_tolerance', fallback=25)
+        self.stillness_frames = config.getint('Timing', 'stillness_frames')  # <--- BLEIBT SO
         
         self.min_contrast_stddev = config.getfloat('Erkennung', 'min_contrast_stddev', fallback=5.0)
         

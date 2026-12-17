@@ -534,11 +534,11 @@ class LaborApp:
             self.print_log("SYSTEM", f"🔧 Auto-Heilung: {len(alle_ergaenzten)} fehlende Parameter mit Standardwerten ergänzt:")
             self.print_log("SYSTEM", f"   -> {keys_str}")
             
-        if config_ram and getattr(config_ram, 'migrated_parameters', None):
-            mig_str = ", ".join([f"{old_k} -> {new_k}" for _, old_k, new_k, _ in config_ram.migrated_parameters])
+        if config_ram and getattr(config_ram, 'migrated_parameters', None):  # <--- BLEIBT SO
+            mig_str = ", ".join([f"{old_k} -> [{new_sec}] {new_k}" for _, old_k, new_sec, new_k, _ in config_ram.migrated_parameters])
             self.print_log("SYSTEM", f"🔄 Legacy-Übersetzung: {mig_str}")
             
-        if alle_ergaenzten or (config_ram and getattr(config_ram, 'migrated_parameters', None)):
+        if alle_ergaenzten or (config_ram and getattr(config_ram, 'migrated_parameters', None)):  # <--- BLEIBT SO
             self.print_log("SYSTEM", "----------------------------------------------------------------------")
             
     def get_img(self, name):
