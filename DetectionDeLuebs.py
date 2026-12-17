@@ -487,12 +487,18 @@ class TargetDetector:
         # Bei matschigen Analogbildern oder fehlendem schwarzen Spiegel bricht er ein.
         CONFIDENCE_THRESHOLD = 0.04 
         
-        if response >= CONFIDENCE_THRESHOLD:
+        if response >= CONFIDENCE_THRESHOLD:  # <--- BLEIBT SO
             # 1. Bild ist scharf & kontrastreich genug -> Grobe Korrektur anwenden!
             coarse_dx = int(round(-dx_c))
             coarse_dy = int(round(-dy_c))
+
+            # Ausreißer-Schutz bei unsicherer/mittlerer Korrelation begrenzen
+            if response < 0.35:
+                max_coarse = 40
+                coarse_dx = max(-max_coarse, min(max_coarse, coarse_dx))
+                coarse_dy = max(-max_coarse, min(max_coarse, coarse_dy))
             
-            # Rausch-Filter für Grob-Shift: Nur bei echten Sprüngen (> 1px)
+            # Rausch-Filter für Grob-Shift: Nur bei echten Sprüngen (> 1px)  # <--- BLEIBT SO
             if abs(coarse_dx) < 2 and abs(coarse_dy) < 2:
                 coarse_dx, coarse_dy = 0, 0
                 
@@ -1129,13 +1135,19 @@ class TargetDetector:
         unfiltered_change_percent = (unfiltered_changed_pixels / total_pixels) * 100
 
         if unfiltered_change_percent > self.max_image_change_percent:
+            streak = getattr(state, '_sanity_reject_streak', 0) + 1
+            state._sanity_reject_streak = streak
             self.log(
                 side,
                 f"⚠️ SANITY CHECK FEHLGESCHLAGEN (Ungedämpft): Zuwachs {unfiltered_change_percent:.3f}% "
-                f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%)"
+                f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%) [#{streak}]"
             )
-            self.log(side, "-> Ignoriere Frame.")
+            if streak >= 3:
+                self.log(side, "🛑 Sanity-Check mehrfach in Folge fehlgeschlagen -> Pausiere bis zur nächsten Bewegung.")
+            else:
+                self.log(side, "-> Ignoriere Frame (lausche weiter).")
             return False
+        state._sanity_reject_streak = 0
             
         ##DEBUG-Ausgabe
         #import os
