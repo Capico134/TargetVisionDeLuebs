@@ -185,13 +185,13 @@ class TargetTracker:
         # 3. WEICHE: Phase A (Ref Links) -> Phase B (Ref Rechts) -> Phase C (Normalbetrieb)
         CONF_MIN = 0.15
 
-        if not st_l.is_initialized:
+        if not st_l.is_initialized:  # <--- BLEIBT SO
             fb = self.detector.set_reference_image(clean_l, 'left')
             if fb: self.calib_feedback_left = fb
             st_l.is_initialized = True
             st_l.target_present = True
             self.active_relay_side = 'left'
-            self.log("LEFT", "🔀 Relais-Start: Initial-Referenz LINKS gespeichert.", True)
+            self.log("LEFT", "✅ NEUE REFERENZ AKTIV (LINKS): Bild gespeichert & Auswertung scharf!", True)
             return
 
         conf_l = self._ref_confidence(clean_l, self.detector.ref_left)
@@ -207,8 +207,8 @@ class TargetTracker:
                 st_r.is_initialized = True
                 st_r.target_present = True
                 self.active_relay_side = 'right'
-                self.log("RIGHT", f"🔀 Relais umgeschaltet (Ref-L {conf_l*100:.1f}%): Initial-Referenz RECHTS gespeichert.", True)
-            return
+                self.log("RIGHT", f"✅ NEUE REFERENZ AKTIV (RECHTS): Relais erkannt (Ref-L {conf_l*100:.1f}%) – Auswertung scharf!", True)
+            return  # <--- BLEIBT SO
 
         print(
             f"[RELAIS-WEICHE] Stabil nach {st_l.stillness_frames} Frames | "
@@ -535,14 +535,14 @@ class TargetTracker:
             bg_visible, bg_percent = state.is_background_visible(frame)
             
             # --- Im Startup-Check (if not state.is_initialized:) ---
-            if bg_visible:
+            if bg_visible:  # <--- BLEIBT SO
                 self.still_buffers[state.side].clear()
                 if not getattr(state, '_is_waiting', False):
                     self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
-                    self.log(state.side, "Status: Keine Scheibe vorhanden (Warte auf Einfahren).")
+                    self.log(state.side, f"⏸️ RESET/START WARTET: Keine Scheibe im Bild (Wand {bg_percent:.1f}%) – warte auf Einfahren...", True)
                     state._is_waiting = True 
                 state.target_present = False
-                return 
+                return  # <--- BLEIBT SO 
             else:
                 if self.ausloeser_durch_erschuetterung:
                     has_motion = state.check_motion(frame)
@@ -569,7 +569,7 @@ class TargetTracker:
                 state._is_waiting = False 
                 state._startup_moving = False
                 
-                clean_ref = self._get_stacked_frame(state.side, frame)
+                clean_ref = self._get_stacked_frame(state.side, frame)  # <--- BLEIBT SO
                 feedback = self.detector.set_reference_image(clean_ref, state.side)
                 if feedback:
                     if state.side == 'left': 
@@ -579,7 +579,8 @@ class TargetTracker:
                     # ---> ELA FIX: Sag dem StateManager sofort, was Sache ist! <---
                     self.sm.set_nullpunkt(state.side, feedback['cx'], feedback['cy'])
                 
-                self.log(state.side, "-" * 60)
+                self.log(state.side, f"✅ NEUE REFERENZ AKTIV ({state.side.upper()}): Gespeichert & Auswertung scharf!", True)
+                self.log(state.side, "-" * 60)  # <--- BLEIBT SO
                 state.is_initialized = True
                 return
 
@@ -799,13 +800,21 @@ class TargetTracker:
                 self.dm.save_debug_image(f"cumulative_startmask_{s}", state.cumulative_mask)
                 state.is_fortsetzung = True
     
-    def execute_manual_reset(self, side, frame_l, frame_r):
+    def execute_manual_reset(self, side, frame_l, frame_r):  # <--- BLEIBT SO
         """Leitet den Reset inkl. aktueller Bilder an den StateManager weiter."""
         if side in self.still_buffers:
             self.still_buffers[side].clear()
         if hasattr(self.dm, 'clear_debug_images'):
             self.dm.clear_debug_images(side)
-            
+
+        # A) Laufende Zoom-Fahrt sofort abbrechen (gibt auch process_camera sofort frei)
+        if hasattr(self, 'renderer'):
+            if side == 'all':
+                self.renderer.zoom_animation['left'] = None
+                self.renderer.zoom_animation['right'] = None
+            elif side in self.renderer.zoom_animation:
+                self.renderer.zoom_animation[side] = None
+
         # Den cleveren Reset (inkl. Auto-Park-Erkennung) im StateManager aufrufen
         self.sm.reset_match(side, frame_l, frame_r)
 
@@ -815,9 +824,9 @@ class TargetTracker:
             self.sm.state_left.still_counter = 0
             self.still_buffers['left'].clear()
             self.still_buffers['right'].clear()
-        
-        self.log(side, "MANUELLER RESET ausgelöst.", True)
-        self.log(side, "-" * 60)
+
+        self.log(side, "🔄 MANUELLER RESET: Zoom beendet – warte auf stabiles Bild für neue Referenz...", True)
+        self.log(side, "-" * 60)  # <--- BLEIBT SO
 
     #def process_resets(self, frame_l, frame_r):
     #    if self.trigger_reset_left:
