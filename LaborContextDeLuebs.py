@@ -841,13 +841,13 @@ class LaborContext:
 
             bool_true = ('1', 'true', 'yes', 'on')
             bool_false = ('0', 'false', 'no', 'off')
-            if (a_low in bool_true or a_low in bool_false) and (b_low in bool_true or b_low in bool_false):
+            if (a_low in bool_true or a_low in bool_false) and (b_low in bool_true or b_low in bool_false):  # <--- BLEIBT SO
                 return (a_low in bool_true) != (b_low in bool_true)
 
             try:
-                return abs(float(a_str) - float(b_str)) > 1e-9
+                return abs(float(a_str) - float(b_str)) > 1e-15
             except ValueError:
-                return a_str != b_str
+                return a_str != b_str  # <--- BLEIBT SO
 
         labor_changed_items = []  # (section, key, disk_val, curr_val) -> aktiv im Labor verstellt (vs. ZIP)
         other_disk_diffs = []     # (section, key, disk_val, curr_val) -> unverändert im Labor, aber != lokale config.ini

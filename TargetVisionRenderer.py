@@ -105,14 +105,16 @@ class TargetVisionRenderer:
         if self.treffer_zoom <= 1.0:
             return
             
-        side_shots = self.tracker.sm.get_shots_for_side(side)
+        side_shots = self.tracker.sm.get_shots_for_side(side)  # <--- BLEIBT SO
         if side_shots:
-            latest = side_shots[-1]
+            new_shots = [s for s in side_shots if s.get('is_new', False)]
+            candidates = new_shots if new_shots else [side_shots[-1]]
+            best = max(candidates, key=lambda s: (s.get('raw_score', s.get('score', 0.0)), s.get('cv_score', 0.0)))
             self.zoom_animation[side] = {
                 'start_time': time.time(),
-                'target_x': latest['pos'][0],
-                'target_y': latest['pos'][1],
-                'duration': self.treffer_anzeigedauer,
+                'target_x': best['pos'][0],
+                'target_y': best['pos'][1],
+                'duration': self.treffer_anzeigedauer,  # <--- BLEIBT SO
                 'max_zoom': self.treffer_zoom,
                 'frozen_frame': frame.copy() 
             }

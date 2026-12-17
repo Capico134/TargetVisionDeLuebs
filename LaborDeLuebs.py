@@ -493,11 +493,11 @@ class LaborApp:
         if (curr_low in bool_true or curr_low in bool_false) and (orig_low in bool_true or orig_low in bool_false):
             return (curr_low in bool_true) != (orig_low in bool_true)
 
-        # 2. Numerischer Abgleich (für Floats/Ints wie 5.0 vs 5.000)
+        # 2. Numerischer Abgleich (für Floats/Ints wie 5.0 vs 5.000)  # <--- BLEIBT SO
         try:
-            return abs(float(curr_str) - float(orig_str)) > 1e-9
+            return abs(float(curr_str) - float(orig_str)) > 1e-15
         except ValueError:
-            pass
+            pass  # <--- BLEIBT SO
 
         # 3. Exakter String-Abgleich (z. B. für Kamera-Dateipfade oder aktive_scheibe)
         return curr_str != orig_str
