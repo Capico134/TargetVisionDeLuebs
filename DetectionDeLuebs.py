@@ -1135,20 +1135,14 @@ class TargetDetector:
         unfiltered_change_percent = (unfiltered_changed_pixels / total_pixels) * 100
 
         if unfiltered_change_percent > self.max_image_change_percent:
-            streak = getattr(state, '_sanity_reject_streak', 0) + 1
-            state._sanity_reject_streak = streak
             self.log(
                 side,
                 f"⚠️ SANITY CHECK FEHLGESCHLAGEN (Ungedämpft): Zuwachs {unfiltered_change_percent:.3f}% "
-                f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%) [#{streak}]"
+                f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%)"
             )
-            if streak >= 3:
-                self.log(side, "🛑 Sanity-Check mehrfach in Folge fehlgeschlagen -> Pausiere bis zur nächsten Bewegung.")
-            else:
-                self.log(side, "-> Ignoriere Frame (lausche weiter).")
+            self.log(side, "-> Ignoriere Frame.")
             return False
-        state._sanity_reject_streak = 0
-            
+                    
         ##DEBUG-Ausgabe
         #import os
         #export_dir = "labor_export"

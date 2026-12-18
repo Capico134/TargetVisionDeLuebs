@@ -190,6 +190,9 @@ def run_all_tests():
                 # ---> DER FIX: Wir nutzen den Spion, leiten sein Log aber an den SmartLogger um! <---
                 config = AuditedConfigParser(log_callback=log) 
                 config.read_string(zf.read(config_name).decode('utf-8'))
+                config.apply_legacy_mapping()
+                
+                # =======================================================  # <--- BLEIBT SO
                 
                 # =======================================================
                 # WAS-WÄRE-WENN OVERRIDES

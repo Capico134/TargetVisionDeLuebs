@@ -158,15 +158,14 @@ class TargetTracker:
             self.still_buffers['right'].clear()
             return
 
-        # 2. Bewegung & Ruhephase über den gemeinsamen Stream prüfen  # <--- BLEIBT SO
+        # 2. Bewegung & Ruhephase über den gemeinsamen Stream prüfen
         if st_l.check_motion(frame_l):
             if not st_l.is_moving:
                 self.log("SYSTEM", "Bewegung / Relais-Umschaltung gestartet.")
             st_l.is_moving = True
-            st_l._sanity_reject_streak = 0
-            st_r._sanity_reject_streak = 0
             st_l.still_counter = 0
-            self.still_buffers['left'].clear()  # <--- BLEIBT SO
+            self.still_buffers['left'].clear()
+            self.still_buffers['right'].clear()
             return
 
         # Warten bis stabil (beim Start, nach Reset oder nach Bewegung)
@@ -585,15 +584,14 @@ class TargetTracker:
                 state.is_initialized = True
                 return
 
-        if self.ausloeser_durch_erschuetterung:  # <--- BLEIBT SO
+        if self.ausloeser_durch_erschuetterung:
             has_motion = state.check_motion(frame)
             if has_motion:
                 if not state.is_moving:
                     self.log(state.side, "Bewegung (Erschütterung/Fahrt) gestartet.", True)
                 state.is_moving = True
-                state._sanity_reject_streak = 0
                 state.still_counter = 0
-                self.still_buffers[state.side].clear()  # <--- BLEIBT SO
+                self.still_buffers[state.side].clear()
             else:
                 if state.is_moving:
                     state.still_counter += 1
