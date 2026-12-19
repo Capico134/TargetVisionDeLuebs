@@ -3,7 +3,7 @@ import os
 import re
 import statistics
 import subprocess
-import tempfile
+#import tempfile
 import threading
 import zipfile
 import platform
@@ -931,16 +931,11 @@ class ZeitrafferApp:
         ).start()
 
     def _run_ffmpeg_thread(self, video_path, output_path, filter_script, crf, est_duration):
-        filter_file = None
         try:
-            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
-                tf.write(filter_script)
-                filter_file = tf.name
-
             cmd = [
                 "ffmpeg", "-y",
                 "-i", video_path,
-                "-filter_complex_script", filter_file,
+                "-filter_complex", filter_script,
                 "-map", "[outv]",
                 "-vcodec", "libx264",
                 "-crf", str(crf),
@@ -1006,9 +1001,9 @@ class ZeitrafferApp:
         except Exception as exc:
             self._ffmpeg_proc = None
             self.root.after(0, lambda err=str(exc): self._on_render_done(False, err))
-        finally:
-            if filter_file and os.path.exists(filter_file):
-                os.remove(filter_file)
+       # finally:
+       #     if filter_file and os.path.exists(filter_file):
+       #         os.remove(filter_file)
 
     def _update_render_progress(self, frame, out_sec, speed_txt, est_duration, is_done):
         if not self.is_rendering:
