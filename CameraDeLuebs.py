@@ -43,10 +43,11 @@ class AsyncCamera:
         self.log = log_callback
         self.name = name
 
-        # ---> Universelle Filter: |top,bottom,left,right (Crop) & @Breite,Höhe (Resize) <---
+        # ---> Universelle Filter: |top,bottom,left,right (Crop), @Breite,Höhe (Resize), >X,Y (Move) <---
         self.win_offsets = (0, 0, 0, 0)  # (top, bottom, left, right)
         self.win_resize = None           # Optionales (target_w, target_h)
-        self.capture_mode = None         # None, 'MSS' oder 'WIN32'
+        self.win_move_pos = None         # Optionales (target_x, target_y)
+        self.capture_mode = None         # None, 'MSS' oder 'WIN32'  # <--- BLEIBT SO
         self.win_title = ""
         self._cached_hwnd = None
 
@@ -54,8 +55,8 @@ class AsyncCamera:
 
         # In beliebiger Reihenfolge am Ende des Strings nach @W,H und |T,B,L,R suchen
         # (Kollidiert dank $-Anker am Ende NIEMALS mit rtsp://user:pass@ip!)
-        for _ in range(2):
-            m_resize = re.search(r'@(\d+)\s*,\s*(\d+)$', raw_source)
+        for _ in range(3):
+            m_resize = re.search(r'@(\d+)\s*,\s*(\d+)$', raw_source)  # <--- BLEIBT SO
             if m_resize:
                 rw, rh = int(m_resize.group(1)), int(m_resize.group(2))
                 if rw > 10 and rh > 10:
@@ -66,6 +67,11 @@ class AsyncCamera:
             if m_crop:
                 self.win_offsets = tuple(int(m_crop.group(i)) for i in range(1, 5))
                 raw_source = raw_source[:m_crop.start()].strip()
+
+            m_move = re.search(r'>(-?\d+)\s*,\s*(-?\d+)$', raw_source)
+            if m_move:
+                self.win_move_pos = (int(m_move.group(1)), int(m_move.group(2)))
+                raw_source = raw_source[:m_move.start()].strip()
 
         # ---> NEU: Freigelegte Anführungszeichen (z.B. nach "Als Pfad kopieren" + |Crop) entfernen <---
         raw_source = raw_source.strip().strip('\'"').strip()
@@ -158,7 +164,23 @@ class AsyncCamera:
         except Exception:
             pass
         return None
-
+        
+    def _move_window_if_configured(self):
+        """Verschiebt das Zielfenster einmalig beim Start an >X,Y (z.B. auf HDMI-Dummy)."""
+        if not self.win_move_pos or not WIN32_AVAILABLE:
+            return
+        hwnd = self._resolve_hwnd()
+        if not hwnd:
+            return
+        try:
+            if win32gui.IsIconic(hwnd):
+                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            tx, ty = self.win_move_pos
+            # 0x0001 = SWP_NOSIZE (Größe behalten), 0x0004 = SWP_NOZORDER
+            ctypes.windll.user32.SetWindowPos(hwnd, 0, tx, ty, 0, 0, 0x0001 | 0x0004)
+            time.sleep(0.05)
+        except Exception:
+            pass
     def _get_window_bbox(self):
         """Ermittelt live die aktuellen Bildschirmkoordinaten des Zielfensters für MSS."""
         hwnd = self._resolve_hwnd()
@@ -233,11 +255,16 @@ class AsyncCamera:
             saveBitMap.CreateCompatibleBitmap(mfcDC, w, h)
             saveDC.SelectObject(saveBitMap)
 
-            # Flag 2 = PW_RENDERFULLCONTENT (zwingt DirectComposition zum Zeichnen)
-            #res = ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 2)
-            res = ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 0)
+            ## Flag 2 = PW_RENDERFULLCONTENT (zwingt DirectComposition zum Zeichnen)
+            ##res = ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 2)
+            #res = ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 0)
+            #if res == 0:
+            #    ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 0)
+
+            # Flag 2 = PW_RENDERFULLCONTENT (liest DWM-Puffer ohne WM_ERASEBKGND-Flackern)
+            res = ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 2)
             if res == 0:
-                ctypes.windll.user32.PrintWindow(hwnd, saveDC.GetSafeHdc(), 0)
+                return None
 
             bmpinfo = saveBitMap.GetInfo()
             bmpstr = saveBitMap.GetBitmapBits(True)
@@ -303,12 +330,14 @@ class AsyncCamera:
     
     def start(self):
         """Öffnet die Kamera anhand der dynamischen Vorgaben aus der config.ini"""
-        if self.is_window_capture:
+        if self.is_window_capture:  # <--- BLEIBT SO
             if not GW_AVAILABLE:
                 self.log("SYSTEM", f"Kamera {self.name} -> ⚠️ FEHLER: Bitte 'pip install pygetwindow' ausführen!", True)
                 return False
 
-            if self.capture_mode == "MSS":
+            self._move_window_if_configured()
+
+            if self.capture_mode == "MSS":  # <--- BLEIBT SO
                 if not MSS_AVAILABLE:
                     self.log("SYSTEM", f"Kamera {self.name} -> ⚠️ FEHLER: Bitte 'pip install mss' ausführen!", True)
                     return False

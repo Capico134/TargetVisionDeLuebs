@@ -75,7 +75,7 @@ class TargetTracker:
         self.last_raw_frame_l = None  # <--- NEU: Ungecropptes Original Links
         self.last_raw_frame_r = None  # <--- NEU: Ungecropptes Original Rechts
         
-        self.still_stack_size = 6
+        #self.still_stack_size = 6
         self.still_buffers = {'left': [], 'right': []}
         
         self.calib_feedback_left = None
@@ -99,12 +99,13 @@ class TargetTracker:
 
     @staticmethod
     def _split_source_and_filters(val_str):
-        """Trennt Basis-Quelle von optionalen @W,H und |T,B,L,R Zusätzen."""
+        """Trennt Basis-Quelle von optionalen @W,H, |T,B,L,R und >X,Y Zusätzen."""
         import re
         raw = str(val_str).strip().strip('\'"').strip()
         win_resize = None
         win_offsets = (0, 0, 0, 0)
-        for _ in range(2):
+        win_move = None
+        for _ in range(3):
             m_r = re.search(r'@(\d+)\s*,\s*(\d+)$', raw)
             if m_r:
                 win_resize = (int(m_r.group(1)), int(m_r.group(2)))
@@ -113,8 +114,12 @@ class TargetTracker:
             if m_c:
                 win_offsets = tuple(int(m_c.group(i)) for i in range(1, 5))
                 raw = raw[:m_c.start()].strip()
+            m_m = re.search(r'>(-?\d+)\s*,\s*(-?\d+)$', raw)
+            if m_m:
+                win_move = (int(m_m.group(1)), int(m_m.group(2)))
+                raw = raw[:m_m.start()].strip()
         base = TargetTracker._parse_cam_source(raw)
-        return base, win_resize, win_offsets
+        return base, win_resize, win_offsets, win_move
 
     @staticmethod
     def _apply_source_filters(frame, win_resize, win_offsets):
@@ -147,6 +152,14 @@ class TargetTracker:
         """Steuert Bewegung, 6-Frame-Stacking und Kamera-Weiche für einen geteilten Relais-Stream."""
         if frame_l is None or frame_r is None:
             return
+        
+        # Abgelaufene Zoom-Animationen sauber aufräumen
+        now = time.time()
+        for side in ('left', 'right'):
+            anim = self.renderer.zoom_animation.get(side)
+            if anim and (now - anim['start_time'] >= anim['duration']):
+                self.renderer.zoom_animation[side] = None
+        
         st_l, st_r = self.sm.state_left, self.sm.state_right
 
         # 1. Signalverlust abblocken
@@ -245,8 +258,8 @@ class TargetTracker:
 
         raw_l_str = self.config.get('Kameras', 'cam_left_index', fallback='0')
         raw_r_str = self.config.get('Kameras', 'cam_right_index', fallback='1')
-        base_l, res_l, off_l = self._split_source_and_filters(raw_l_str)
-        base_r, res_r, off_r = self._split_source_and_filters(raw_r_str)
+        base_l, res_l, off_l, move_l = self._split_source_and_filters(raw_l_str)
+        base_r, res_r, off_r, move_r = self._split_source_and_filters(raw_r_str)
 
         self.is_shared_relay_source = bool(
             self.nutze_kamera_links and self.nutze_kamera_rechts
@@ -260,7 +273,9 @@ class TargetTracker:
 
         if self.is_shared_relay_source:
             self.log("SYSTEM", "🔀 Relais-Modus automatisch erkannt (identische Basis-Quelle für L+R).", True)
-            self.cap_left = AsyncCamera(base_l, backend_str, width_l, height_l, self.kamera_bildrate, codec_str, init_modus, self.log, "RELAIS (L+R)")
+            move_pos = move_l or move_r
+            relay_source = f"{base_l}>{move_pos[0]},{move_pos[1]}" if (move_pos and isinstance(base_l, str)) else base_l
+            self.cap_left = AsyncCamera(relay_source, backend_str, width_l, height_l, self.kamera_bildrate, codec_str, init_modus, self.log, "RELAIS (L+R)")
             if self.cap_left.start():
                 self.cap_left.set_exposure(self.config.get('Kameras', 'belichtung_links', fallback='Standard'), self.is_windows)
             self.cap_right = None
@@ -408,6 +423,7 @@ class TargetTracker:
         self.nutze_kamera_links = self.config.getboolean('Kameras', 'nutze_kamera_links', fallback=True)
         self.nutze_kamera_rechts = self.config.getboolean('Kameras', 'nutze_kamera_rechts', fallback=False)
         self.ausloeser_durch_erschuetterung = self.config.getboolean('Erkennung', 'ausloeser_durch_erschuetterung', fallback=False)
+        self.still_stack_size = max(1, self.config.getint('Timing', 'still_stack_size', fallback=6))
         
         self.fps_limit = self.config.getint('Timing', 'fps_limit', fallback=30)
         
@@ -506,17 +522,21 @@ class TargetTracker:
         acc = np.zeros_like(fallback_frame, dtype=np.float32)
         for f in valid:
             acc += f
-        return np.clip((acc / len(valid)) + 0.5, 0, 255).astype(np.uint8)
+        return np.clip((acc / len(valid)) + 0.5, 0, 255).astype(np.uint8)  # <--- BLEIBT SO
     
     def process_camera(self, frame, state):
         if frame is None: return
 
         # Zoom-Blocker prüft im Renderer
-        anim = self.renderer.zoom_animation.get(state.side)
+        anim = self.renderer.zoom_animation.get(state.side)  # <--- BLEIBT SO
         if anim:
             if time.time() - anim['start_time'] < anim['duration']:
                 return  
             self.renderer.zoom_animation[state.side] = None
+            if self.ausloeser_durch_erschuetterung:
+                state.is_moving = True
+                state.still_counter = 0
+                self.still_buffers[state.side].clear()
 
         war_vorher_da = state.target_present
 

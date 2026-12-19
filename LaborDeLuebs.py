@@ -398,6 +398,12 @@ class LaborApp:
             if not config_ram.has_option('Kameras', 'kamera_init_modus'):
                 config_ram.set('Kameras', 'kamera_init_modus', 'PRE')
                 self.migrated_keys.append('kamera_init_modus')   
+            if not config_ram.has_section('Timing'):
+                config_ram.add_section('Timing')
+            if not config_ram.has_option('Timing', 'still_stack_size'):
+                config_ram.set('Timing', 'still_stack_size', '6')
+                self.migrated_keys.append('still_stack_size')    
+                
                 
             # =========================================================================
             

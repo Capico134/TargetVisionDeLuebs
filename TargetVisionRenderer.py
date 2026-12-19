@@ -196,7 +196,7 @@ class TargetVisionRenderer:
 #                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, (0,0,0), thickness+2, cv2.LINE_AA)
 #                cv2.putText(view, text, (draw_x, draw_y), font, font_scale, color, thickness, cv2.LINE_AA)
 
-    def _draw_hud(self, combined_view, side, side_shots, orig_w, scaled_w_left, win_h):
+    def _draw_hud(self, combined_view, side, side_shots, orig_w, scaled_w_left, win_h, top_y=80):
         """Zeichnet die detaillierte Trefferliste (rechts) und die Serien-Balken (unten)"""
         if not self.ringwertung_aktiv or not side_shots:
             return
@@ -215,11 +215,11 @@ class TargetVisionRenderer:
             available_w = int((orig_w - self.w_left_displayed) * self.scale_x)
             right_edge = start_x + available_w
     
-        # ==========================================
+        # ==========================================  # <--- BLEIBT SO
         # TEIL 1: TREFFER-LISTE (HUD am Rand)
         # ==========================================
-        start_y_hud = 80  
-        line_h = 25   
+        start_y_hud = max(80, top_y)
+        line_h = 25   # <--- BLEIBT SO5   
         max_items = max(5, (win_h - start_y_hud - 80) // line_h)
         box_w = 95 + (self.nachkommastellen * 15)  
     
@@ -436,7 +436,7 @@ class TargetVisionRenderer:
             dur = anim['duration']
             
             if elapsed >= dur:
-                self.zoom_animation[side_str] = None
+                #self.zoom_animation[side_str] = None
                 return disp_live, 1.0, 0.0, 0.0
                 
             t_pre_pause = 1.0 if dur >= 2.0 else dur * 0.05
@@ -762,19 +762,12 @@ class TargetVisionRenderer:
             and self.tracker.nutze_kamera_rechts
         )
 
-        cv_h, cv_w = combined_view.shape[:2]
+        cv_h, cv_w = combined_view.shape[:2]  # <--- BLEIBT SO
         if self.tracker.nutze_kamera_links:
             self.draw_camera_overlay(combined_view, 'left', self.pad_x, scaled_w_left, cv_h)
-            if not coupled:
-                self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h)
 
         if self.tracker.nutze_kamera_rechts:
             self.draw_camera_overlay(combined_view, 'right', self.pad_x + scaled_w_left, int((orig_w - self.w_left_displayed) * self.scale_x), cv_h)
-            if not coupled:
-                self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h)
-
-        if coupled:
-            self._draw_hud(combined_view, 'all', self.tracker.sm.shots, orig_w, scaled_w_left, cv_h)
     
         margin_x = 20
         margin_y = 20
@@ -850,9 +843,19 @@ class TargetVisionRenderer:
         self.btn_save_coords, x_cursor, y_cursor = draw_button(combined_view, "Match Speichern", x_cursor, y_cursor, (180, 70, 70))
         self.btn_labor_coords, x_cursor, y_cursor = draw_button(combined_view, "Labor & Einstellungen", x_cursor, y_cursor, (150, 50, 150))
         
-        rings_text = "Scheibe: An" if self.show_all_rings else "Scheibe: Aus"
+        rings_text = "Scheibe: An" if self.show_all_rings else "Scheibe: Aus"  # <--- BLEIBT SO
         rings_color = (40, 160, 40) if self.show_all_rings else (80, 80, 80)
         self.btn_rings_coords, x_cursor, y_cursor = draw_button(combined_view, rings_text, x_cursor, y_cursor, rings_color)
+
+        # HUD dynamisch unterhalb der letzten Button-Reihe platzieren (10px Abstand zur Box-Oberkante)
+        hud_start_y = max(80, y_cursor + btn_h + 35)
+        if coupled:
+            self._draw_hud(combined_view, 'all', self.tracker.sm.shots, orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
+        else:
+            if self.tracker.nutze_kamera_links:
+                self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
+            if self.tracker.nutze_kamera_rechts:
+                self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
         # =========================================================================
         # ---> FPS-Counter <---
         # =========================================================================

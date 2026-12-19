@@ -346,6 +346,8 @@ motion_threshold = 2000
 motion_tolerance = 40
 # Notbremse gegen Standbild/Ruckler in Prozent.
 max_image_change_percent = 5.0
+# Anzahl der letzten Ruhe-Frames für die Rausch-Mittelung (1 = aus, max. stillness_frames).
+still_stack_size = 6
 
 [Hintergrund_Links]
 rgb_r = 0
