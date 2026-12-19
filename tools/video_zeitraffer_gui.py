@@ -153,7 +153,10 @@ def find_matching_video(match_path, start_zeit_str, max_diff_sec=240, min_size_m
 
 def group_timeline_events(timeline, offset, merge_tol=0.5, include_match_start=True):
     """Fasst Treffer mit gleichem/fast gleichem Zeitstempel zusammen und ergänzt optional den Match-Start."""
-    sorted_entries = sorted(timeline, key=lambda e: e["t"])
+    sorted_entries = sorted(
+        (e for e in timeline if not e.get("is_historical", False)),
+        key=lambda e: e["t"]
+    )
     groups = []
     for entry in sorted_entries:
         t = float(entry["t"])
@@ -302,8 +305,14 @@ class ZeitrafferApp:
     def __init__(self, root):
         self.root = root
         self.root.title("TargetVision Video-Zeitraffer")
-        self.root.geometry("1260x750")
-        self.root.minsize(1040, 620)
+        
+        #Smarte Anzeigenskallierung je nach Windowseinstellung
+        self.sf = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        win_w = min(int(1260 * self.sf), sw - 60)
+        win_h = min(int(750 * self.sf), sh - 100)
+        self.root.geometry(f"{win_w}x{win_h}")
+        self.root.minsize(min(int(1040 * self.sf), sw - 60), min(int(620 * self.sf), sh - 100))
 
         # Zustand
         self.video_path = tk.StringVar()
@@ -329,6 +338,10 @@ class ZeitrafferApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self):
+        
+        #Smarte Anzeigenskallierung
+        ttk.Style(self.root).configure("Treeview", rowheight=int(24 * self.sf))
+        
         pad = {"padx": 8, "pady": 5}
 
         # --- 1. Dateien ---
@@ -392,8 +405,8 @@ class ZeitrafferApp:
             "info": ("Info", 140, "w"),
         }
         for c, (text, width, anchor) in headers.items():
-            self.tree.heading(c, text=text)
-            self.tree.column(c, width=width, anchor=anchor, stretch=(c == "info"))
+          self.tree.heading(c, text=text)
+          self.tree.column(c, width=int(width * self.sf), anchor=anchor, stretch=(c == "info"))
 
         self.tree.tag_configure("match_start", background="#E8F4FD")
         self.tree.tag_configure("auto", background="#FFF7D6")
@@ -464,7 +477,9 @@ class ZeitrafferApp:
         self.start_btn = ttk.Button(bottom_frame, text="Video erstellen (FFmpeg)", command=self._start_render)
         self.start_btn.pack(side="right", padx=4)
 
-        self.progress_bar = ttk.Progressbar(bottom_frame, mode="determinate", length=200, maximum=100)
+        #self.progress_bar = ttk.Progressbar(bottom_frame, mode="determinate", length=200, maximum=100)
+        self.progress_bar = ttk.Progressbar(bottom_frame, mode="determinate", length=int(200 * self.sf), maximum=100)
+
 
     def _bind_param_updates(self):
         self.offset_var.trace_add("write", lambda *_: self._apply_offset_change())
@@ -566,7 +581,9 @@ class ZeitrafferApp:
         if not ok or frame is None:
             return
 
-        max_w, max_h = 460, 300
+        #max_w, max_h = 460, 300
+        max_w, max_h = int(460 * self.sf), int(300 * self.sf)
+        
         h, w = frame.shape[:2]
         scale = min(max_w / w, max_h / h)
         new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
@@ -1034,13 +1051,15 @@ class ZeitrafferApp:
         dialog.transient(self.root)
         dialog.resizable(False, False)
 
-        w, h = 480, 230
+        #w, h = 480, 230
+        w, h = int(480 * self.sf), int(230 * self.sf)
+        
         screen_w, screen_h = dialog.winfo_screenwidth(), dialog.winfo_screenheight()
         dialog.geometry(f"{w}x{h}+{(screen_w - w) // 2}+{(screen_h - h) // 2}")
 
         tk.Label(dialog, text="🎬 Zeitraffer-Video fertig!", font=("Arial", 13, "bold"), fg="#2E7D32").pack(pady=(15, 5))
         tk.Label(dialog, text=f"Datei: {os.path.basename(abs_file)}{size_txt}", font=("Arial", 10, "bold")).pack(pady=(0, 5))
-        tk.Label(dialog, text=f"Speicherort:\n{folder_path}", font=("Arial", 9), fg="#555555", wraplength=440, justify="center").pack(pady=(0, 15))
+        tk.Label(dialog, text=f"Speicherort:\n{folder_path}", font=("Arial", 9), fg="#555555", wraplength=int(440 * self.sf), justify="center").pack(pady=(0, 15))
 
         def open_folder(e=None):
             try:
@@ -1123,6 +1142,12 @@ def start_ui(parent_root, labor_app=None):
 
 
 if __name__ == "__main__":
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
     root = tk.Tk()
     ZeitrafferApp(root)
     root.mainloop()

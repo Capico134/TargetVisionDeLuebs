@@ -549,21 +549,24 @@ class LaborContext:
         d_sm = StateManager(d_config, d_dm)
         detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None) 
 
+
+        self._inject_historical_data(d_sm, app.original_match_data)
+
         for s in ['left', 'right']:
-            # Oben nach der d_sm Erstellung direkt die Historie impfen!
-            self._inject_historical_data(d_sm, app.original_match_data)
-            
-            for s in ['left', 'right']:
-                ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
-                if ref_name:
-                    detector.set_reference_image(app.get_img(ref_name), s)
-            
+            state = d_sm.state_left if s == 'left' else d_sm.state_right
+            if not state:
+                continue
+
+            ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
+            if ref_name:
+                detector.set_reference_image(app.get_img(ref_name), s)
+
             startmask_name = next((f for f in app.all_files if f"cumulative_startmask_{s}" in f), None)
             if startmask_name:
                 startmask_bgr = app.get_img(startmask_name)
-                startmask_gray = cv2.cvtColor(startmask_bgr, cv2.COLOR_BGR2GRAY)
-                state = d_sm.state_left if s == 'left' else d_sm.state_right
-                state.cumulative_mask = startmask_gray
+                state.cumulative_mask = cv2.cvtColor(startmask_bgr, cv2.COLOR_BGR2GRAY)
+                #state = d_sm.state_left if s == 'left' else d_sm.state_right
+                #state.cumulative_mask = startmask_gray
 
         frame_counts = {'left': 0, 'right': 0}
         for orig_name in app.orig_files:
@@ -587,13 +590,19 @@ class LaborContext:
 
         def build_side_comparison(side_name, side_char):
             cal_r = detector.get_caliber_radius(side_name) 
-            orig_shots = [s for s in app.original_match_data.get("timeline", []) if s.get('s') == side_char]
+            all_orig = [s for s in app.original_match_data.get("timeline", []) if s.get('s') == side_char]
+            orig_shots = [s for s in all_orig if not s.get('is_historical', False)]
+            hist_shots = [s for s in all_orig if s.get('is_historical', False)]
             curr_shots = [s for s in d_sm.shots if s['side'] == side_name]
             
-            if not orig_shots and not curr_shots: return 
+            if not orig_shots and not curr_shots and not hist_shots: return 
             
             txt.insert(tk.END, f"\n--- KAMERA {side_name.upper()} ---\n")
-            txt.insert(tk.END, f"Original Treffer: {len(orig_shots)} | Neu berechnet: {len(curr_shots)}\n")
+            hist_info = f" | Historisch (Anker): {len(hist_shots)}" if hist_shots else ""
+            txt.insert(tk.END, f"Original Treffer: {len(orig_shots)} | Neu berechnet: {len(curr_shots)}{hist_info}\n")
+            
+            
+            #txt.insert(tk.END, f"Original Treffer: {len(orig_shots)} | Neu berechnet: {len(curr_shots)}\n")
             txt.insert(tk.END, "Legende: 'E' = Manuell editiert | '*' = Methode hat sich zum Original geändert\n")
             
             header = f"{'Nr':>3} | {'Bild':>4} | {'Orig-Methode':<25} | {'Neu-Methode':<25} | {'Orig (X,Y, Ring)':<27} | {'Neu (X,Y, Ring)':<27} | {'Dist':>6} | {'O-CV':>6} | {'N-CV':>6} | {'% Kal':<10}\n"
@@ -676,7 +685,16 @@ class LaborContext:
                 avg_dist = total_dist / match_count
                 txt.insert(tk.END, "-"*165 + "\n")
                 txt.insert(tk.END, f"Ø Abweichung {side_name.upper()} (nur gematchte Treffer): {avg_dist:.2f} Pixel\n")
-                
+            
+            if hist_shots:
+                txt.insert(tk.END, f"\n📌 Historische Anker-Treffer {side_name.upper()} (Vor-Match, nicht neu bewertet: {len(hist_shots)}):\n")
+                for h_idx, h in enumerate(hist_shots):
+                    hx, hy = float(h['x']), float(h['y'])
+                    h_score = float(h.get('score', 0.0))
+                    h_cv = h.get('cv_score', 0.0)
+                    h_method = h.get('winner_method', 'Unbekannt')
+                    txt.insert(tk.END, f"  H:{h_idx+1:02d} | {h_method:<25} | {hx:>6.1f},{hy:>6.1f} ({h_score:.{decimals}f}) | O-CV: {h_cv:6.1f}\n")
+            
         build_side_comparison('left', 'l')
         build_side_comparison('right', 'r')
         

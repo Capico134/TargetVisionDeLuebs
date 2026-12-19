@@ -62,7 +62,10 @@ class MatchDetailWindow(tk.Toplevel):
         try:
             with zipfile.ZipFile(self.zip_path, 'r') as zipf:
                 match_data = json.loads(zipf.read("match.json").decode('utf-8'))
-                self.timeline = match_data.get("timeline", [])
+                
+                #self.timeline = match_data.get("timeline", [])
+                self.timeline = [h for h in match_data.get("timeline", []) if not h.get("is_historical", False)]
+                
                 self.match_metadata = match_data.get("metadata", {}) # <--- NEU: Metadaten sichern!
                 
                 # ---> DER FIX: Spion statt Standard-Parser (stumm) <---
@@ -960,7 +963,9 @@ class HighscoreViewer:
                 with zipfile.ZipFile(zip_path, 'r') as zipf:
                     match_data = json.loads(zipf.read("match.json").decode('utf-8'))
                     meta = match_data.get("metadata", {})
-                    timeline = match_data.get("timeline", [])
+                    
+                    #timeline = match_data.get("timeline", [])
+                    timeline = [h for h in match_data.get("timeline", []) if not h.get("is_historical", False)]
                     
                     config = AuditedConfigParser(log_callback=lambda msg: None)
                     config.optionxform = str
@@ -1209,7 +1214,9 @@ class HighscoreViewer:
                 info_lines.append("")
 
                 # --- TIMELINE AUFBEREITEN ---
-                timeline = match_data.get("timeline", [])
+                #timeline = match_data.get("timeline", [])
+                timeline = [h for h in match_data.get("timeline", []) if not h.get("is_historical", False)]
+                
                 first_t = timeline[0].get('t', 0.0) if timeline else 0.0
                 
                 hits_l = [h for h in timeline if h.get('s') == 'l']
