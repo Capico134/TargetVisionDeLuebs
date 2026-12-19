@@ -403,6 +403,12 @@ class LaborApp:
             if not config_ram.has_option('Timing', 'still_stack_size'):
                 config_ram.set('Timing', 'still_stack_size', '6')
                 self.migrated_keys.append('still_stack_size')    
+            if not config_ram.has_option('Erkennung', 'verschiebungskorrektur'):
+                config_ram.set('Erkennung', 'verschiebungskorrektur', 'no')
+                self.migrated_keys.append('verschiebungskorrektur')
+            if not config_ram.has_option('Erkennung', 'min_contrast_stddev'):
+                config_ram.set('Erkennung', 'min_contrast_stddev', '5.0')
+                self.migrated_keys.append('min_contrast_stddev')    
                 
                 
             # =========================================================================

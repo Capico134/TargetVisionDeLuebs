@@ -1170,6 +1170,8 @@ class LaborContext:
                 d_sm = StateManager(d_config, d_dm)
                 detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None)
 
+                self._inject_historical_data(d_sm, app.original_match_data)  # <--- HIER ERGÄNZEN
+
                 for s in ['left', 'right']:
                     state = d_sm.state_left if s == 'left' else d_sm.state_right
                     if not state: 
