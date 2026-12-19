@@ -1142,6 +1142,9 @@ class TargetDetector:
             )
             self.log(side, "-> Ignoriere Frame.")
             return False
+
+        # Sanity-Check bestanden -> Shift offiziell für GUI & Zoom übernehmen
+        self.last_shift[side] = applied_shift
                     
         ##DEBUG-Ausgabe
         #import os

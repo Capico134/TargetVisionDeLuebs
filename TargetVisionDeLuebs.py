@@ -226,11 +226,12 @@ class TargetTracker:
         print(
             f"[RELAIS-WEICHE] Stabil nach {st_l.stillness_frames} Frames | "
             f"init(L:{st_l.is_initialized}, R:{st_r.is_initialized}) | "
-            f"aktiv vorher: {self.active_relay_side.upper()}"
+            f"aktiv vorher: {(self.active_relay_side or 'NONE').upper()}"
         )
         conf_r = self._ref_confidence(clean_r, self.detector.ref_right)
         print(f"[RELAIS-CONF] L={conf_l*100:.1f}% | R={conf_r*100:.1f}% | Limit={CONF_MIN*100:.0f}%")
         if max(conf_l, conf_r) < CONF_MIN:
+            self.active_relay_side = None
             self.log("SYSTEM", f"⚠️ Relais-Weiche unsicher (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%) -> Ignoriere Frame.")
             return
 
@@ -1788,7 +1789,7 @@ class TargetTracker:
                 if is_stable:
                     if self.active_relay_side == 'left':
                         self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
-                    else:
+                    elif self.active_relay_side == 'right':
                         self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
 
 
@@ -1823,7 +1824,12 @@ class TargetTracker:
                 first_frame = False
     
             # Die GUI rendert IMMER butterweich weiter!
-            self.last_rendered_frame = self.renderer.update_gui(frame_l, frame_r, blink_state)
+            #self.last_rendered_frame = self.renderer.update_gui(frame_l, frame_r, blink_state)
+            
+            # NACHHER:
+            disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
+            disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+            self.last_rendered_frame = self.renderer.update_gui(disp_l, disp_r, blink_state)
             
             # ---> ELA: Stream und Video-Recorder mit einem einzigen Aufruf füttern <---
             self.capture.update_frames(
