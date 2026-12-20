@@ -3,7 +3,8 @@ import threading
 import time
 import os
 from datetime import datetime
-from flask import Flask, Response, send_file, render_template_string
+#from flask import Flask, Response, send_file, render_template_string
+from flask import Flask, Response, send_file, send_from_directory, render_template_string, request, session, redirect
 
 class TargetVisionCapture:
     def __init__(self, config, log_callback=None):
@@ -25,8 +26,10 @@ class TargetVisionCapture:
         if self.stream_active:
             self.stream_fps = config.getint('Anzeige', 'live_stream_fps', fallback=10)
             self.stream_port = config.getint('Anzeige', 'live_stream_port', fallback=8080)
+            self.data_pin = config.get('Anzeige', 'data_pin', fallback='1234').strip()
             
             self.app = Flask(__name__)
+            self.app.secret_key = os.urandom(24)
             self._setup_routes()
             self.server_thread = threading.Thread(target=self._run_server, daemon=True)
             self.server_thread.start()
@@ -269,6 +272,149 @@ class TargetVisionCapture:
             </html>
             """
             return render_template_string(html)
+
+        @self.app.route('/data', methods=['GET', 'POST'])
+        def data_overview():
+            error = ""
+            if request.method == 'POST':
+                if request.form.get('pin', '').strip() == self.data_pin:
+                    session['data_auth'] = True
+                    return redirect('/data')
+                else:
+                    error = "Falsche PIN!"
+
+            # Wenn eine PIN gesetzt ist und der Nutzer noch nicht eingeloggt ist -> Login-Maske zeigen
+            if self.data_pin and not session.get('data_auth'):
+                login_html = """
+                <!DOCTYPE html>
+                <html lang="de">
+                <head>
+                    <meta charset="UTF-8">
+                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                    <title>TargetVision - Login</title>
+                    <style>
+                        body { background: #121212; color: #fff; font-family: Arial, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+                        .box { background: #1e1e1e; padding: 25px; border-radius: 10px; border: 1px solid #333; text-align: center; width: 280px; }
+                        h2 { color: #00f3ff; margin-top: 0; }
+                        input { width: 100%; padding: 12px; font-size: 1.2rem; text-align: center; border-radius: 6px; border: 1px solid #555; background: #111; color: #fff; box-sizing: border-box; margin-bottom: 12px; letter-spacing: 4px; }
+                        button { width: 100%; padding: 12px; font-size: 1rem; font-weight: bold; background: #39FF14; color: #000; border: none; border-radius: 6px; cursor: pointer; }
+                        .err { color: #ff3333; margin-bottom: 10px; font-size: 0.9rem; }
+                    </style>
+                </head>
+                <body>
+                    <div class="box">
+                        <h2>🔒 Admin-Daten</h2>
+                        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+                        <form method="POST">
+                            <input type="password" name="pin" inputmode="numeric" placeholder="PIN" autofocus required>
+                            <button type="submit">Entsperren</button>
+                        </form>
+                    </div>
+                </body>
+                </html>
+                """
+                return render_template_string(login_html, error=error)
+
+            # --- Ab hier: Normale Datenübersicht ---
+            base_dir = os.path.abspath("savegames")
+            logs_dir = os.path.join(base_dir, "logs")
+            rec_dir = os.path.join(base_dir, "rec")
+
+            has_highscore = os.path.exists(os.path.join(base_dir, "highscore.json"))
+
+            zips = []
+            if os.path.exists(logs_dir):
+                zips = sorted(
+                    [f for f in os.listdir(logs_dir) if f.lower().endswith('.zip')],
+                    key=lambda f: os.path.getmtime(os.path.join(logs_dir, f)),
+                    reverse=True
+                )
+
+            mp4s = []
+            if os.path.exists(rec_dir):
+                mp4s = sorted(
+                    [f for f in os.listdir(rec_dir) if f.lower().endswith('.mp4')],
+                    key=lambda f: os.path.getmtime(os.path.join(rec_dir, f)),
+                    reverse=True
+                )
+
+            html = """
+            <!DOCTYPE html>
+            <html lang="de">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>TargetVision - Daten</title>
+                <style>
+                    body { background: #121212; color: #fff; font-family: Arial, sans-serif; padding: 15px; max-width: 700px; margin: auto; }
+                    .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #00f3ff; padding-bottom: 8px; }
+                    h1 { color: #00f3ff; margin: 0; font-size: 1.5rem; }
+                    .logout { color: #ff3333; text-decoration: none; font-size: 0.9rem; border: 1px solid #ff3333; padding: 4px 10px; border-radius: 5px; }
+                    h2 { color: #ffd700; margin-top: 22px; font-size: 1.15rem; }
+                    ul { list-style: none; padding: 0; }
+                    li { margin: 8px 0; }
+                    a.dl { display: block; background: #1e1e1e; color: #39FF14; text-decoration: none; padding: 12px 14px; border-radius: 6px; border: 1px solid #333; word-break: break-all; }
+                    a.dl:active { background: #2c2c2c; }
+                    .empty { color: #888; font-style: italic; }
+                </style>
+            </head>
+            <body>
+                <div class="top">
+                    <h1>📁 TargetVision Daten</h1>
+                    {% if has_pin %}<a href="/data/logout" class="logout">Sperren</a>{% endif %}
+                </div>
+
+                <h2>🏆 Highscore</h2>
+                {% if has_highscore %}
+                    <ul><li><a class="dl" href="/download/root/highscore.json">highscore.json</a></li></ul>
+                {% else %}
+                    <p class="empty">Keine highscore.json vorhanden.</p>
+                {% endif %}
+
+                <h2>📦 Logs & Bug-ZIPs ({{ zips|length }})</h2>
+                {% if zips %}
+                    <ul>
+                    {% for f in zips %}
+                        <li><a class="dl" href="/download/logs/{{ f }}">{{ f }}</a></li>
+                    {% endfor %}
+                    </ul>
+                {% else %}
+                    <p class="empty">Keine ZIP-Dateien vorhanden.</p>
+                {% endif %}
+
+                <h2>🎬 Aufnahmen ({{ mp4s|length }})</h2>
+                {% if mp4s %}
+                    <ul>
+                    {% for f in mp4s %}
+                        <li><a class="dl" href="/download/rec/{{ f }}">{{ f }}</a></li>
+                    {% endfor %}
+                    </ul>
+                {% else %}
+                    <p class="empty">Keine MP4-Dateien vorhanden.</p>
+                {% endif %}
+            </body>
+            </html>
+            """
+            return render_template_string(html, has_highscore=has_highscore, zips=zips, mp4s=mp4s, has_pin=bool(self.data_pin))
+
+        @self.app.route('/data/logout')
+        def data_logout():
+            session.pop('data_auth', None)
+            return redirect('/data')
+
+        @self.app.route('/download/<category>/<path:filename>')
+        def download_file(category, filename):
+            if self.data_pin and not session.get('data_auth'):
+                return "Zugriff verweigert", 403
+
+            base_dir = os.path.abspath("savegames")
+            if category == "root" and filename == "highscore.json":
+                return send_from_directory(base_dir, filename, as_attachment=True)
+            elif category == "logs" and filename.lower().endswith('.zip'):
+                return send_from_directory(os.path.join(base_dir, "logs"), filename, as_attachment=True)
+            elif category == "rec" and filename.lower().endswith('.mp4'):
+                return send_from_directory(os.path.join(base_dir, "rec"), filename, as_attachment=True)
+            return "Nicht erlaubt", 403
 
     def _run_server(self):
         import logging

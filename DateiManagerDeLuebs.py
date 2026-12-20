@@ -391,6 +391,7 @@ treffer_anzeigedauer = 8
 live_stream = no
 # Port für den Web-Browser (Aufruf per http://IP:8080)
 live_stream_port = 8080
+data_pin = 98765
 # Bildwiederholrate für den Stream. 0 = Ausgeschaltet.
 live_stream_fps = 10
 
@@ -675,6 +676,11 @@ export_pfad = savegames/wmshot_export
             print("🔧 Führe Auto-Patch aus: Füge 'live_stream_fps = 10' hinzu...")
             self.update_ini_value('Anzeige', 'live_stream_fps', '10')
             needs_reload = True
+            
+        if not config.has_option('Anzeige', 'data_pin'):
+            print("🔧 Führe Auto-Patch aus: Füge 'data_pin = 98765' hinzu...")
+            self.update_ini_value('Anzeige', 'data_pin', '98765')
+            needs_reload = True    
 
         
         if config.has_option('Anzeige', 'darstellung_ohne_weissabgleich'):

@@ -349,13 +349,13 @@ class ZeitrafferApp:
         file_frame.pack(fill="x", **pad)
         file_frame.columnconfigure(1, weight=1)
 
-        ttk.Label(file_frame, text="Video (.mp4):").grid(row=0, column=0, sticky="w", padx=4)
-        ttk.Entry(file_frame, textvariable=self.video_path, state="readonly").grid(row=0, column=1, sticky="ew", padx=4)
-        ttk.Button(file_frame, text="Auswählen...", command=self._select_video).grid(row=0, column=2, padx=4)
+        ttk.Label(file_frame, text="Match-Daten (.json / .zip):").grid(row=0, column=0, sticky="w", padx=4)
+        ttk.Entry(file_frame, textvariable=self.json_path, state="readonly").grid(row=0, column=1, sticky="ew", padx=4)
+        ttk.Button(file_frame, text="Auswählen...", command=self._select_json).grid(row=0, column=2, padx=4)
 
-        ttk.Label(file_frame, text="Match-Daten (.json / .zip):").grid(row=1, column=0, sticky="w", padx=4, pady=(4, 0))
-        ttk.Entry(file_frame, textvariable=self.json_path, state="readonly").grid(row=1, column=1, sticky="ew", padx=4, pady=(4, 0))
-        ttk.Button(file_frame, text="Auswählen...", command=self._select_json).grid(row=1, column=2, padx=4, pady=(4, 0))
+        ttk.Label(file_frame, text="Video (.mp4):").grid(row=1, column=0, sticky="w", padx=4, pady=(4, 0))
+        ttk.Entry(file_frame, textvariable=self.video_path, state="readonly").grid(row=1, column=1, sticky="ew", padx=4, pady=(4, 0))
+        ttk.Button(file_frame, text="Auswählen...", command=self._select_video).grid(row=1, column=2, padx=4, pady=(4, 0))
 
         # --- 2. Parameter & Offset ---
         param_frame = ttk.LabelFrame(self.root, text="2. Parameter (Echtzeit-Fenster & Zeitraffer)", padding=8)
@@ -525,7 +525,7 @@ class ZeitrafferApp:
         start_zeit = data.get("metadata", {}).get("start_zeit", "")
 
         if not self.video_path.get():
-            auto_vid = find_matching_video(path, start_zeit)
+            auto_vid = self._resolve_video_for_match(path, start_zeit, parent=self.root)
             if auto_vid:
                 self.video_path.set(auto_vid)
                 self._open_video_preview(auto_vid)
@@ -861,6 +861,32 @@ class ZeitrafferApp:
         self.events = [e for e in self.events if e["source"] != "Auto-Vorschlag"]
         self._refresh_table()
 
+
+    def _resolve_video_for_match(self, match_path, start_zeit, preferred_side=None, parent=None):
+        dlg_parent = parent or self.root
+        auto_vid = find_matching_video(match_path, start_zeit, preferred_side=preferred_side)
+        if auto_vid:
+            return auto_vid
+
+        fallback_vid = find_matching_video(
+            match_path, start_zeit, max_diff_sec=43200, preferred_side=preferred_side
+        )
+        if not fallback_vid:
+            return None
+
+        diff_s = calc_offset_seconds(fallback_vid, start_zeit)
+        if messagebox.askyesno(
+            "Kein direkt passendes Video gefunden",
+            f"Es wurde keine Aufnahme innerhalb von ±4 Min. zum Match-Start gefunden.\n\n"
+            f"Nächstgelegene Datei (Best-Fit):\n{os.path.basename(fallback_vid)}\n"
+            f"Zeitversatz: {format_time(diff_s)}\n\n"
+            "Möchtest du dieses Video laden?",
+            parent=dlg_parent
+        ):
+            return fallback_vid
+        return None
+
+
     # -------------------------------------------------------------------------
     # FFmpeg Rendering mit Live-Fortschritt (im Hintergrund-Thread)
     # -------------------------------------------------------------------------
@@ -1119,7 +1145,25 @@ def start_ui(parent_root, labor_app=None):
                 if labor_app and hasattr(labor_app, "active_camera_var")
                 else None
             )
-            auto_vid = find_matching_video(zip_path, start_zeit, preferred_side=preferred_side)
+            auto_vid = app._resolve_video_for_match(
+                zip_path, start_zeit, preferred_side=preferred_side, parent=win
+            )
+            if not auto_vid:
+                fallback_vid = find_matching_video(
+                    zip_path, start_zeit, max_diff_sec=43200, preferred_side=preferred_side
+                )
+                if fallback_vid:
+                    diff_s = calc_offset_seconds(fallback_vid, start_zeit)
+                    if messagebox.askyesno(
+                        "Kein direkt passendes Video gefunden",
+                        f"Es wurde keine Aufnahme innerhalb von ±4 Min. zum Match-Start gefunden.\n\n"
+                        f"Nächstgelegene Datei (Best-Fit):\n{os.path.basename(fallback_vid)}\n"
+                        f"Zeitversatz: {format_time(diff_s)}\n\n"
+                        "Möchtest du dieses Video laden?",
+                        parent=win
+                    ):
+                        auto_vid = fallback_vid
+
             if auto_vid:
                 app.video_path.set(auto_vid)
                 app._open_video_preview(auto_vid)
