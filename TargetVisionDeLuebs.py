@@ -198,6 +198,21 @@ class TargetTracker:
         # 3. WEICHE: Phase A (Ref Links) -> Phase B (Ref Rechts) -> Phase C (Normalbetrieb)
         CONF_MIN = 0.15
 
+        forced = getattr(self, 'forced_relay_ref_side', None)
+        if forced in ('left', 'right'):
+            self.forced_relay_ref_side = None
+            clean_f = clean_l if forced == 'left' else clean_r
+            state_f = st_l if forced == 'left' else st_r
+            fb = self.detector.set_reference_image(clean_f, forced)
+            if fb:
+                if forced == 'left': self.calib_feedback_left = fb
+                else: self.calib_feedback_right = fb
+            state_f.is_initialized = True
+            state_f.target_present = True
+            self.active_relay_side = forced
+            self.log(forced, f"✅ NEUE REFERENZ AKTIV ({forced.upper()}): Manuell über Reset übernommen!", True)
+            return
+
         if not st_l.is_initialized:  # <--- BLEIBT SO
             fb = self.detector.set_reference_image(clean_l, 'left')
             if fb: self.calib_feedback_left = fb
@@ -319,7 +334,7 @@ class TargetTracker:
             if raw is None:
                 return (None, False), (None, False)
             self.last_raw_frame_l = raw
-            self.last_raw_frame_r = raw
+            self.last_raw_frame_r = None
             fl = self.apply_crop(self._apply_source_filters(raw, *self.relay_filters['left']), 'left')
             fr = self.apply_crop(self._apply_source_filters(raw, *self.relay_filters['right']), 'right')
             return (fl, is_new), (fr, is_new)
@@ -839,8 +854,16 @@ class TargetTracker:
         # Den cleveren Reset (inkl. Auto-Park-Erkennung) im StateManager aufrufen
         self.sm.reset_match(side, frame_l, frame_r)
 
+        # Freeze der resetteten Seite sofort aufheben -> zeigt direkt wieder Live-Bild
+        if side in ('left', 'all'):
+            self.last_frame_l = None
+        if side in ('right', 'all'):
+            self.last_frame_r = None
+
         # Im Relais-Modus steuert state_left die gemeinsame Ruhephase -> sauber neu anstoßen
         if getattr(self, 'is_shared_relay_source', False) and self.sm.state_left:
+            if side in ('left', 'right'):
+                self.forced_relay_ref_side = side
             self.sm.state_left.is_moving = True
             self.sm.state_left.still_counter = 0
             self.still_buffers['left'].clear()
@@ -980,25 +1003,34 @@ class TargetTracker:
                 
                 raw_x = (x - self.renderer.pad_x) / self.renderer.scale_x
                 raw_y = (y - self.renderer.pad_y) / self.renderer.scale_y
-                
-                if s == 'right' and self.nutze_kamera_links:
+
+                if self.renderer.w_left_displayed > 0 and raw_x <= self.renderer.w_left_displayed:
+                    clicked_side = 'left'
+                else:
+                    clicked_side = 'right'
                     raw_x -= self.renderer.w_left_displayed
-                    
+
                 # ---> ELA FIX: Klick durch das Zoom-Korsett (Cinematic Zoom) zurückrechnen! <---
-                z_params = getattr(self.renderer, 'last_zoom_params', {}).get(s, (1.0, 0.0, 0.0))
+                z_params = getattr(self.renderer, 'last_zoom_params', {}).get(clicked_side, (1.0, 0.0, 0.0))
                 z_factor, z_ox, z_oy = z_params
-                
+
                 if z_factor > 1.0:
                     raw_x = (raw_x - z_ox) / z_factor
                     raw_y = (raw_y - z_oy) / z_factor
-                    
-                if (s == 'left' and raw_x > self.renderer.w_left_displayed and self.nutze_kamera_rechts) or \
-                   (s == 'right' and raw_x < 0):
-                    self.log("SYSTEM", "⚠️ Klick war auf der falschen Seite! Bitte nochmal.", True)
+
+                if raw_x < 0:
+                    self.log("SYSTEM", "⚠️ Klick war außerhalb des Bildes! Bitte nochmal.", True)
                     return
-                
-                raw_x = max(0.0, raw_x)
+
                 picked_x, picked_y = int(raw_x), int(raw_y)
+                coupled = bool(self.sm.kamera_kopplung and self.nutze_kamera_links and self.nutze_kamera_rechts)
+
+                if clicked_side != s:
+                    proj = self.sm.project_point(clicked_side, picked_x, picked_y, s) if (mode == 'edit' and coupled) else None
+                    if proj is None:
+                        self.log("SYSTEM", "⚠️ Klick war auf der falschen Seite! Bitte nochmal.", True)
+                        return
+                    picked_x, picked_y = round(proj[0], 1), round(proj[1], 1) 
                 
                 if mode == 'center':
                     self.sm.set_nullpunkt(s, picked_x, picked_y)
@@ -1081,6 +1113,8 @@ class TargetTracker:
                 if bx1 <= x <= bx2 and by1 <= y <= by2:
                     self.trigger_reset_right = True
                     return
+            
+                
             
             if self.nutze_kamera_links and getattr(self.renderer, 'btn_edit_left_coords', None):
                 ex1, ey1, ex2, ey2 = self.renderer.btn_edit_left_coords
@@ -1517,7 +1551,15 @@ class TargetTracker:
                     self.renderer.show_all_rings = not self.renderer.show_all_rings
                     self.log("SYSTEM", f"Zielscheiben-Ringe dauerhaft {'aktiviert' if self.renderer.show_all_rings else 'deaktiviert'}.", True)
                     return
-                    
+        
+            if getattr(self.renderer, 'btn_single_view_coords', None):
+                svx1, svy1, svx2, svy2 = self.renderer.btn_single_view_coords
+                if svx1 <= x <= svx2 and svy1 <= y <= svy2:
+                    self.renderer.single_view_active = not self.renderer.single_view_active
+                    mode_txt = "Einzelbild (Großansicht)" if self.renderer.single_view_active else "Split-Ansicht (L+R)"
+                    self.log("SYSTEM", f"🖥️ Ansicht umgeschaltet: {mode_txt}", True)
+                    return
+        
         elif event == cv2.EVENT_RBUTTONDOWN:
             if getattr(self.renderer, 'btn_record_coords', None):
                 rx1, ry1, rx2, ry2 = self.renderer.btn_record_coords
@@ -1602,7 +1644,8 @@ class TargetTracker:
             self.trigger_edit_right = False
 
     def open_edit_dialog(self, side):
-        side_shots = self.sm.get_shots_for_side(side)
+        coupled = bool(self.sm.kamera_kopplung and self.nutze_kamera_links and self.nutze_kamera_rechts)
+        side_shots = self.sm.shots if coupled else self.sm.get_shots_for_side(side)
         if not side_shots:
             self.log("SYSTEM", f"Keine Treffer auf {'links' if side=='left' else 'rechts'} zum Editieren.", True)
             return
@@ -1645,6 +1688,17 @@ class TargetTracker:
 
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        def _on_mousewheel(event):
+            if canvas.yview() == (0.0, 1.0):
+                return
+            if event.num == 4 or getattr(event, 'delta', 0) > 0:
+                canvas.yview_scroll(-1, "units")
+            elif event.num == 5 or getattr(event, 'delta', 0) < 0:
+                canvas.yview_scroll(1, "units")
+
+        dialog.bind("<MouseWheel>", _on_mousewheel)
+        dialog.bind("<Button-4>", _on_mousewheel)
+        dialog.bind("<Button-5>", _on_mousewheel)
 
         header_frame = tk.Frame(scrollable_frame)
         header_frame.pack(fill="x", pady=(0, 5))
@@ -1663,7 +1717,8 @@ class TargetTracker:
             check_vars.append(c_var)
             tk.Checkbutton(row_frame, variable=c_var, width=5).grid(row=0, column=0)
 
-            tk.Label(row_frame, text=str(i+1), width=4).grid(row=0, column=1)
+            nr_txt = f"{i+1} ({'L' if shot['side']=='left' else 'R'})" if coupled else str(i+1)
+            tk.Label(row_frame, text=nr_txt, width=7).grid(row=0, column=1)
 
             x_var = tk.StringVar(value=str(round(float(shot['pos'][0]), 1)))
             tk.Entry(row_frame, textvariable=x_var, width=10).grid(row=0, column=2, padx=5)
@@ -1680,7 +1735,8 @@ class TargetTracker:
                     self.log("SYSTEM", f"🎯 Klicke nun in das {s_name.upper()} Kamerabild!", True)
                 return cmd
 
-            tk.Button(row_frame, text="🎯", bg="#5bc0de", fg="black", command=make_pick_cmd(x_var, y_var, score_var, side)).grid(row=0, column=5, padx=2)
+            #tk.Button(row_frame, text="🎯", bg="#5bc0de", fg="black", command=make_pick_cmd(x_var, y_var, score_var, side)).grid(row=0, column=5, padx=2)
+            tk.Button(row_frame, text="🎯", bg="#5bc0de", fg="black", command=make_pick_cmd(x_var, y_var, score_var, shot['side'])).grid(row=0, column=5, padx=2)
             entries.append((shot, x_var, y_var, score_var, c_var))
 
         btn_frame = tk.Frame(dialog)

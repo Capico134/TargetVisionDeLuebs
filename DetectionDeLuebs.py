@@ -56,6 +56,7 @@ class TargetDetector:
         self.detail_export_aktiv = self.config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False) # <--- NEU
         self.ringwertung_aktiv = self.config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.ringwertung_nachkommastellen = self.config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1) # <--- HIER ERGÄNZEN
+        self.kamera_kopplung_toleranz = self.config.getfloat('Zielscheibe', 'kamera_kopplung_toleranz', fallback=1.0)
         self.hough_param1 = self.config.getint('Erkennung', 'hough_param1', fallback=25)
         self.hough_param2 = self.config.getint('Erkennung', 'hough_param2', fallback=4)
         self.morph_kernel_size = self.config.getint('Erkennung', 'morph_kernel_size', fallback=5)
@@ -241,7 +242,7 @@ class TargetDetector:
         return thresh_raw
         
     
-    def _log_color_bonus_diagnostics(self, side, shot_num, cx, cy, radius, current_normalized, thresh_new):
+    def _log_color_bonus_diagnostics(self, side, shot_num, cx, cy, radius, current_normalized, thresh_new, log_output=True):
         """
         ELA-Diagnose (nur bei farb_bonus_aktiv = yes):
         Misst Ist-RGB, Farb-Distanz, effektiven Faktor und Brightness-Gate direkt auf den Trefferpixeln.
@@ -266,14 +267,19 @@ class TargetDetector:
         if not np.any(hole_mask):
             return
 
+        pixels_bgr = current_normalized[y1:y2, x1:x2][hole_mask].astype(np.float32)
+        b_med, g_med, r_med = np.median(pixels_bgr, axis=0)
+        ist_rgb = (int(round(r_med)), int(round(g_med)), int(round(b_med)))
+        if not log_output:
+            return ist_rgb
+
         bg_sec = 'Hintergrund_Links' if side == 'left' else 'Hintergrund_Rechts'
-        r_tgt = self.config.getint(bg_sec, 'rgb_r')
-        g_tgt = self.config.getint(bg_sec, 'rgb_g')
-        b_tgt = self.config.getint(bg_sec, 'rgb_b')
+        r_tgt = self.config.getint(bg_sec, 'rgb_r', fallback=0)
+        g_tgt = self.config.getint(bg_sec, 'rgb_g', fallback=0)
+        b_tgt = self.config.getint(bg_sec, 'rgb_b', fallback=0)
         sum_tgt = float(r_tgt + g_tgt + b_tgt) or 1.0
         target_norm = np.array([b_tgt / sum_tgt, g_tgt / sum_tgt, r_tgt / sum_tgt], dtype=np.float32)
 
-        pixels_bgr = current_normalized[y1:y2, x1:x2][hole_mask].astype(np.float32)
         px_sum = np.sum(pixels_bgr, axis=1, keepdims=True)
         px_sum_safe = np.where(px_sum == 0, 1.0, px_sum)
         px_norm = pixels_bgr / px_sum_safe
@@ -287,15 +293,15 @@ class TargetDetector:
         gate = np.clip((px_sum[:, 0] - 30.0) / 60.0, 0.0, 1.0)
         eff = mult * gate
 
-        b_med, g_med, r_med = np.median(pixels_bgr, axis=0)
         self.log(
             side,
             f"🎨 Farb-Diagnose #{shot_num:>2d}: "
-            f"Ist-RGB({int(round(r_med)):>3d},{int(round(g_med)):>3d},{int(round(b_med)):>3d}) vs. "
+            f"Ist-RGB({ist_rgb[0]:>3d},{ist_rgb[1]:>3d},{ist_rgb[2]:>3d}) vs. "
             f"Soll-RGB({r_tgt:>3d},{g_tgt:>3d},{b_tgt:>3d}) | "
             f"Dist: Med {np.median(dist):>5.1f} ({np.min(dist):.0f}..{np.max(dist):.0f}) | "
             f"Faktor: {np.median(eff):.2f} (Gate: {np.median(gate):.2f})"
         )
+        return ist_rgb
 
     
     # =========================================================================
@@ -1674,7 +1680,7 @@ class TargetDetector:
                 
                 # 1b. Staffelstab-Check (NUR bei kamera_kopplung = yes)
                 if is_new and getattr(self.sm, 'kamera_kopplung', False):
-                    if self._match_coupled_shot(side, cx, cy, current_caliber_radius):
+                    if self._match_coupled_shot(side, cx, cy, current_caliber_radius, fang_faktor=self.kamera_kopplung_toleranz):
                         is_new = False
                         update_mask_only = True
                     
@@ -1833,12 +1839,22 @@ class TargetDetector:
                     
                     self.log(side, f"{padded_left}{ziel_right}")
 
-                    if self.farb_bonus_aktiv:
-                        self._log_color_bonus_diagnostics(
-                            side, shot_num, sd['cx'], sd['cy'],
-                            sd.get('cal_radius', current_caliber_radius),
-                            current_normalized, thresh_new
-                        )
+                    #if self.farb_bonus_aktiv:
+                    #    self._log_color_bonus_diagnostics(
+                    #        side, shot_num, sd['cx'], sd['cy'],
+                    #        sd.get('cal_radius', current_caliber_radius),
+                    #        current_normalized, thresh_new
+                    #    )
+                    
+                    ist_rgb = self._log_color_bonus_diagnostics(
+                        side, shot_num, sd['cx'], sd['cy'],
+                        sd.get('cal_radius', current_caliber_radius),
+                        current_normalized, thresh_new,
+                        log_output=self.farb_bonus_aktiv
+                    )
+                    if ist_rgb is not None:
+                        shot['ist_rgb'] = ist_rgb
+                    
                     
                 self.log(side, f"🎯 {len(new_shots_found_this_frame)} neue(r) Treffer bestätigt!", True)
             

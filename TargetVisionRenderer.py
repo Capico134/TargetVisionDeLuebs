@@ -37,6 +37,9 @@ class TargetVisionRenderer:
         self.btn_labor_coords = None
         self.btn_rings_coords = None
         
+        self.btn_single_view_coords = None
+        self.single_view_active = False
+        
         self.show_all_rings = False
         self.zoom_animation = {'left': None, 'right': None}
         
@@ -317,14 +320,30 @@ class TargetVisionRenderer:
                 cv2.putText(combined_view, f"{summe:.{self.nachkommastellen}f}", (cursor_x + 35, footer_y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color_val, 2, cv2.LINE_AA)
                 
                 cursor_x += block_w
+                
+    def _get_single_view_side(self):
+        """Bestimmt, welche Kamera-Seite in der gekoppelten Großansicht gezeigt wird."""
+        if self.zoom_animation.get('left'):
+            return 'left'
+        if self.zoom_animation.get('right'):
+            return 'right'
+        if getattr(self.tracker, 'is_shared_relay_source', False):
+            relay_side = getattr(self.tracker, 'active_relay_side', None)
+            if relay_side in ('left', 'right'):
+                return relay_side
+        if self.tracker.sm.shots:
+            return self.tracker.sm.shots[-1]['side']
+        return 'left'
 
-    def draw_camera_overlay(self, view, side, start_x, frame_w, total_h):
+    def draw_camera_overlay(self, view, side, start_x, frame_w, total_h, show_single_btn=False):
         msg = self.msg_left if side == 'left' else self.msg_right
         
         font = cv2.FONT_HERSHEY_SIMPLEX
         font_scale = 0.5
         thickness = 1
-        max_text_w = frame_w - 340  # Platz lassen für Reset, Edit, Zentrum Buttons (~330px)
+        btn_reserve = 450 if show_single_btn else 340
+        max_text_w = frame_w - btn_reserve  # Platz für Reset, Edit, Zentrum (+ optional Einzel/Split)
+        #max_text_w = frame_w - 340  # Platz lassen für Reset, Edit, Zentrum Buttons (~330px)
         
         (text_w, text_h), _ = cv2.getTextSize(msg, font, font_scale, thickness)
         
@@ -380,6 +399,17 @@ class TargetVisionRenderer:
         cv2.rectangle(view, (cx1, cy1), (cx2, cy2), (255, 255, 255), 1)
         cv2.putText(view, "Zentrum", (cx1 + 15, cy1 + 20), font, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
         
+        if show_single_btn:
+            sx1, sy1 = start_x + frame_w - 440, total_h - 35
+            sx2, sy2 = start_x + frame_w - 340, total_h - 5
+            s_color = (160, 90, 160) if self.single_view_active else (95, 95, 95)
+            s_label = "Split" if self.single_view_active else "Einzel"
+            cv2.rectangle(view, (sx1, sy1), (sx2, sy2), s_color, -1)
+            cv2.rectangle(view, (sx1, sy1), (sx2, sy2), (255, 255, 255), 1)
+            (sw, _), _ = cv2.getTextSize(s_label, font, 0.5, 1)
+            cv2.putText(view, s_label, (sx1 + (100 - sw) // 2, sy1 + 20), font, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+            self.btn_single_view_coords = (sx1, sy1, sx2, sy2)
+        
         if side == 'left':
             self.btn_left_coords = (bx1, by1, bx2, by2)
             self.btn_edit_left_coords = (ex1, ey1, ex2, ey2)
@@ -406,14 +436,26 @@ class TargetVisionRenderer:
     #    disp_r_frozen = prepare_disp(anim_r['frozen_frame'], self.tracker.nutze_kamera_rechts) if (anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
     
     def update_gui(self, frame_l, frame_r, blink_state):
-        disp_l_live = frame_l if self.tracker.nutze_kamera_links else None
-        disp_r_live = frame_r if self.tracker.nutze_kamera_rechts else None
+        coupled = bool(
+            getattr(self.tracker.sm, 'kamera_kopplung', False)
+            and self.tracker.nutze_kamera_links
+            and self.tracker.nutze_kamera_rechts
+        )
+        show_left = self.tracker.nutze_kamera_links
+        show_right = self.tracker.nutze_kamera_rechts
+        if coupled and self.single_view_active:
+            active_single = self._get_single_view_side()
+            show_left = (active_single == 'left')
+            show_right = (active_single == 'right')
+
+        disp_l_live = frame_l if show_left else None
+        disp_r_live = frame_r if show_right else None
         
         anim_l = self.zoom_animation.get('left')
-        disp_l_frozen = anim_l['frozen_frame'] if (self.tracker.nutze_kamera_links and anim_l and anim_l.get('frozen_frame') is not None) else disp_l_live
+        disp_l_frozen = anim_l['frozen_frame'] if (show_left and anim_l and anim_l.get('frozen_frame') is not None) else disp_l_live
             
         anim_r = self.zoom_animation.get('right')
-        disp_r_frozen = anim_r['frozen_frame'] if (self.tracker.nutze_kamera_rechts and anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
+        disp_r_frozen = anim_r['frozen_frame'] if (show_right and anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
         frames_to_stack = []
         
         ref_h, ref_w = 480, 640
@@ -493,16 +535,26 @@ class TargetVisionRenderer:
                 
             return disp_img, z, ox, oy
 
-        if self.tracker.nutze_kamera_links:
+        #if self.tracker.nutze_kamera_links:
+        #    disp_l, zl, oxl, oyl = apply_cinematic_zoom('left', disp_l_frozen, disp_l_live)
+        #    zoom_params['left'] = (zl, oxl, oyl)
+        #    frames_to_stack.append(disp_l if disp_l is not None else create_dummy_frame("LINKS"))
+        #
+        #if self.tracker.nutze_kamera_rechts:
+        #    disp_r, zr, oxr, oyr = apply_cinematic_zoom('right', disp_r_frozen, disp_r_live)
+        #    zoom_params['right'] = (zr, oxr, oyr)
+        #    frames_to_stack.append(disp_r if disp_r is not None else create_dummy_frame("RECHTS"))
+        
+        if show_left:
             disp_l, zl, oxl, oyl = apply_cinematic_zoom('left', disp_l_frozen, disp_l_live)
             zoom_params['left'] = (zl, oxl, oyl)
             frames_to_stack.append(disp_l if disp_l is not None else create_dummy_frame("LINKS"))
         
-        if self.tracker.nutze_kamera_rechts:
+        if show_right:
             disp_r, zr, oxr, oyr = apply_cinematic_zoom('right', disp_r_frozen, disp_r_live)
             zoom_params['right'] = (zr, oxr, oyr)
             frames_to_stack.append(disp_r if disp_r is not None else create_dummy_frame("RECHTS"))
-            
+        
         # Parameter für die Klick-Rückrechnung im Tracker speichern
         self.last_zoom_params = zoom_params
 
@@ -535,7 +587,8 @@ class TargetVisionRenderer:
         combined_view = np.hstack(padded_frames)
         orig_h, orig_w = combined_view.shape[:2]
         
-        self.w_left_displayed = frames_to_stack[0].shape[1] if self.tracker.nutze_kamera_links else 0
+        #self.w_left_displayed = frames_to_stack[0].shape[1] if self.tracker.nutze_kamera_links else 0
+        self.w_left_displayed = frames_to_stack[0].shape[1] if show_left else 0
         
         self.scale_x, self.scale_y = 1.0, 1.0
         try:
@@ -586,15 +639,25 @@ class TargetVisionRenderer:
         
         camera_rois = {}
         
-        if self.tracker.nutze_kamera_links:
+        if show_left:
             rx = self.pad_x
             rw = scaled_w_left
             camera_rois['left'] = combined_view[self.pad_y : self.pad_y + new_h, rx : rx + rw]
             
-        if self.tracker.nutze_kamera_rechts:
-            rx = self.pad_x + scaled_w_left if self.tracker.nutze_kamera_links else self.pad_x
+        if show_right:
+            rx = self.pad_x + scaled_w_left if show_left else self.pad_x
             rw = int((orig_w - self.w_left_displayed) * self.scale_x)
             camera_rois['right'] = combined_view[self.pad_y : self.pad_y + new_h, rx : rx + rw]
+        
+        #if self.tracker.nutze_kamera_links:
+        #    rx = self.pad_x
+        #    rw = scaled_w_left
+        #    camera_rois['left'] = combined_view[self.pad_y : self.pad_y + new_h, rx : rx + rw]
+        #    
+        #if self.tracker.nutze_kamera_rechts:
+        #    rx = self.pad_x + scaled_w_left if self.tracker.nutze_kamera_links else self.pad_x
+        #    rw = int((orig_w - self.w_left_displayed) * self.scale_x)
+        #    camera_rois['right'] = combined_view[self.pad_y : self.pad_y + new_h, rx : rx + rw]
     
         current_time = time.time()
         
@@ -763,12 +826,25 @@ class TargetVisionRenderer:
         )
 
         cv_h, cv_w = combined_view.shape[:2]  # <--- BLEIBT SO
-        if self.tracker.nutze_kamera_links:
-            self.draw_camera_overlay(combined_view, 'left', self.pad_x, scaled_w_left, cv_h)
+        self.btn_single_view_coords = None
+        if not show_left:
+            self.btn_left_coords = self.btn_edit_left_coords = self.btn_center_left_coords = None
+        if not show_right:
+            self.btn_right_coords = self.btn_edit_right_coords = self.btn_center_right_coords = None
 
-        if self.tracker.nutze_kamera_rechts:
-            self.draw_camera_overlay(combined_view, 'right', self.pad_x + scaled_w_left, int((orig_w - self.w_left_displayed) * self.scale_x), cv_h)
-    
+        if show_left:
+            self.draw_camera_overlay(
+                combined_view, 'left', self.pad_x, scaled_w_left, cv_h,
+                show_single_btn=coupled
+            )
+
+        if show_right:
+            self.draw_camera_overlay(
+                combined_view, 'right', self.pad_x + scaled_w_left,
+                int((orig_w - self.w_left_displayed) * self.scale_x), cv_h,
+                show_single_btn=(coupled and not show_left)
+            )
+            
         margin_x = 20
         margin_y = 20
         start_x = getattr(self, 'pad_x', 0) + margin_x
@@ -867,11 +943,12 @@ class TargetVisionRenderer:
             current_fps = 1.0 / delta_t
             self.fps = (self.fps * 0.9) + (current_fps * 0.1) 
             
-        msg_for_fps = self.msg_left if self.tracker.nutze_kamera_links else self.msg_right
-        width_for_fps = scaled_w_left if self.tracker.nutze_kamera_links else int((orig_w - self.w_left_displayed) * self.scale_x)
+        msg_for_fps = self.msg_left if show_left else self.msg_right
+        width_for_fps = scaled_w_left if show_left else int((orig_w - self.w_left_displayed) * self.scale_x)
+        fps_btn_reserve = 450 if coupled else 340
         
         (tw, _), _ = cv2.getTextSize(msg_for_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        bar_h = 65 if (tw > (width_for_fps - 340) and len(msg_for_fps) > 15) else 40
+        bar_h = 65 if (tw > (width_for_fps - fps_btn_reserve) and len(msg_for_fps) > 15) else 40
         
         fps_x = getattr(self, 'pad_x', 0) + 10
         fps_y = cv_h - bar_h - 8 

@@ -490,7 +490,8 @@ class LaborToolController:
             initial_rgb=(r, g, b),
             side_label=side_str,
             on_change=self._apply_picked_rgb,
-            on_close=self._deactivate_color_picker
+            on_close=self._deactivate_color_picker,
+            on_auto_from_shots=self._calc_auto_rgb_from_shots
         )
 
     def _deactivate_color_picker(self):
@@ -499,6 +500,51 @@ class LaborToolController:
         self.app._color_picker_win = None
         self.app.btn_pick_color.config(bg="#8e44ad", text="⚙️ Werkzeuge")
         self.app.lbl_image.config(cursor="")
+    
+    def _calc_auto_rgb_from_shots(self):
+        """Berechnet den Median der Ist-RGB-Werte (2-Stufen-Filter gegen Fehlauslöser)."""
+        import statistics
+        side = getattr(self.app, 'current_side', self.app.active_camera_var.get())
+        shots = [
+            s for s in (getattr(self.app, 'current_engine_shots', []) or [])
+            if s.get('side') == side and s.get('ist_rgb') is not None
+        ]
+        if not shots:
+            self.app.print_log(
+                "SYSTEM",
+                f"⚠️ Auto-Farbe ({side.upper()}): Keine Treffer mit Ist-RGB vorhanden (ggf. zuerst zum letzten Bild springen)."
+            )
+            return None
+
+        # Stufe 1: Start-Anker aus den stärksten Treffern (nach cv_score)
+        if len(shots) >= 4:
+            ranked = sorted(shots, key=lambda s: s.get('cv_score', 0.0), reverse=True)
+            seed_rgbs = [s['ist_rgb'] for s in ranked[:max(3, len(ranked) // 2)]]
+        else:
+            seed_rgbs = [s['ist_rgb'] for s in shots]
+
+        r0 = statistics.median(c[0] for c in seed_rgbs)
+        g0 = statistics.median(c[1] for c in seed_rgbs)
+        b0 = statistics.median(c[2] for c in seed_rgbs)
+
+        # Stufe 2: Alle Treffer im Farb-Cluster (RGB-Distanz <= 60) behalten
+        inliers = [
+            s['ist_rgb'] for s in shots
+            if math.sqrt((s['ist_rgb'][0] - r0) ** 2 + (s['ist_rgb'][1] - g0) ** 2 + (s['ist_rgb'][2] - b0) ** 2) <= 60.0
+        ]
+        used = inliers if inliers else seed_rgbs
+
+        r_med = int(round(statistics.median(c[0] for c in used)))
+        g_med = int(round(statistics.median(c[1] for c in used)))
+        b_med = int(round(statistics.median(c[2] for c in used)))
+
+        ignored = len(shots) - len(used)
+        self.app.print_log(
+            "SYSTEM",
+            f"🎯 Auto-Farbe ({side.upper()}): {len(used)} von {len(shots)} Treffer(n) genutzt "
+            f"({ignored} Ausreißer ignoriert) -> RGB({r_med}, {g_med}, {b_med})"
+        )
+        return (r_med, g_med, b_med)
 
     def _apply_picked_rgb(self, r_val, g_val, b_val, log_prefix="🎨 WANDFARBE"):
         """Schreibt RGB-Werte in die RAM-Config und aktualisiert das Labor-Bild."""
@@ -653,7 +699,7 @@ class LaborToolController:
             
 class ColorPickerWindow(tk.Toplevel):
     """Nicht-modales Farbauswahl-Fenster mit Live-Vorschau und Dauer-Pipette."""
-    def __init__(self, parent, initial_rgb, side_label, on_change, on_close):
+    def __init__(self, parent, initial_rgb, side_label, on_change, on_close, on_auto_from_shots=None):
         super().__init__(parent)
         self.title(f"Wandfarbe wählen – {side_label}")
         self.attributes("-topmost", True)
@@ -663,6 +709,7 @@ class ColorPickerWindow(tk.Toplevel):
         self.initial_rgb = tuple(int(v) for v in initial_rgb)
         self.on_change = on_change
         self.on_close = on_close
+        self.on_auto_from_shots = on_auto_from_shots
         self._debounce_job = None
         self._updating_ui = False
 
@@ -724,7 +771,12 @@ class ColorPickerWindow(tk.Toplevel):
         tk.Checkbutton(
             self, text="Live-Vorschau im Labor-Bild", variable=self.live_var
         ).pack(padx=12, pady=(4, 8), anchor="w")
-
+        if self.on_auto_from_shots:
+            tk.Button(
+                self, text="🎯 Auto aus Treffern (Median)", command=self._apply_auto_from_shots,
+                bg="#3498db", fg="white", font=("Arial", 9, "bold")
+            ).pack(fill="x", padx=12, pady=(0, 8))
+        
         # Buttons
         btn_frame = tk.Frame(self)
         btn_frame.pack(fill="x", padx=12, pady=(0, 12))
@@ -785,6 +837,13 @@ class ColorPickerWindow(tk.Toplevel):
         self._debounce_job = None
         r, g, b = self._get_current_rgb()
         self.on_change(r, g, b, log_prefix=None)
+
+    def _apply_auto_from_shots(self):
+        if not self.on_auto_from_shots:
+            return
+        rgb = self.on_auto_from_shots()
+        if rgb is not None:
+            self.set_rgb(*rgb, trigger_live=True)
 
     def confirm(self):
         if self._debounce_job is not None:
