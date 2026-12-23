@@ -657,6 +657,14 @@ class StateManager:
                 shot_ref['pos'] = (new_x, new_y)
                 shot_ref['score'] = new_score
                 shot_ref['is_edited'] = True
+                
+                shot_idx = self.shots.index(shot_ref) + 1
+                side_str = shot_ref.get('side', '?').upper()
+                self.dm.write_log(
+                    f"SYSTEM: ✏️ Treffer #{shot_idx} ({side_str}) manuell bearbeitet: "
+                    f"Pos ({float(old_x):.1f}, {float(old_y):.1f}) -> ({new_x:.1f}, {new_y:.1f}) | "
+                    f"Ringe {float(old_score):.{decimals}f} -> {new_score:.{decimals}f}"
+                )
 
     def remove_shots(self, shots_to_remove):
         """Löscht eine Liste von Schüssen sicher aus dem State."""
