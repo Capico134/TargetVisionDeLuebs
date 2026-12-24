@@ -1,5 +1,104 @@
 import cv2
 import math
+from dataclasses import dataclass, replace
+from typing import Optional, Tuple
+
+
+@dataclass(frozen=True)
+class OpticsProfile:
+    """
+    Single Source of Truth für alle optischen Parameter einer Kamera-Seite.
+    Unveränderlich (frozen=True), damit keine unbeabsichtigten Seiteneffekte entstehen.
+    """
+    px_x: float = 5.0
+    px_y: float = 5.0
+    korr: float = 0.0
+    korr_r4: float = 0.0
+    lens_cx: float = 640.0
+    lens_cy: float = 360.0
+    r_limit_mm: float = 25.0
+    kaliber_mm: float = 4.5
+    frame_shape: Optional[Tuple[int, int]] = None
+
+    @classmethod
+    def from_config(cls, config, side: str, targets: dict = None, frame_shape=None, use_official_caliber: bool = False):
+        """Erzeugt ein komplettes OpticsProfile aus Config, Targets und optionaler Bildgröße."""
+        seite_str = "links" if side == 'left' else "rechts"
+
+        px_x = config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
+        px_y = config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
+        korr = config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0)
+        korr_r4 = config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
+        cfg_lim = config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
+
+        aktive_scheibe = config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
+        r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=cfg_lim)
+        lens_cx, lens_cy = Helfer.get_optical_center_from_frame(config, side, frame_shape)
+
+        ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
+        if use_official_caliber and ringwertung_aktiv and targets and aktive_scheibe in targets:
+            kaliber_mm = float(targets[aktive_scheibe].get('kaliber_mm', 4.5))
+        else:
+            kaliber_mm = config.getfloat('Erkennung', 'caliber_durchmesser', fallback=4.5)
+
+        safe_shape = (
+            (int(frame_shape[0]), int(frame_shape[1]))
+            if (frame_shape is not None and len(frame_shape) >= 2)
+            else None
+        )
+
+        return cls(
+            px_x=px_x,
+            px_y=px_y,
+            korr=korr,
+            korr_r4=korr_r4,
+            lens_cx=lens_cx,
+            lens_cy=lens_cy,
+            r_limit_mm=r_limit_mm,
+            kaliber_mm=kaliber_mm,
+            frame_shape=safe_shape,
+        )
+
+    def with_frame_shape(self, config, side: str, frame_shape) -> "OpticsProfile":
+        """Erzeugt eine aktualisierte Kopie mit neuem Linsenmittelpunkt, falls sich die Bildgröße ändert."""
+        if frame_shape is None or len(frame_shape) < 2:
+            return self
+        new_shape = (int(frame_shape[0]), int(frame_shape[1]))
+        if new_shape == self.frame_shape:
+            return self
+        new_cx, new_cy = Helfer.get_optical_center_from_frame(config, side, new_shape)
+        return replace(self, lens_cx=new_cx, lens_cy=new_cy, frame_shape=new_shape)
+
+    def undistort_mm(self, px_x: float, px_y: float) -> Tuple[float, float]:
+        """Rechnet Sensor-Pixel in wahre physikalische mm (relativ zur Linsenmitte) um."""
+        return Helfer.undistort_point_mm(
+            px_x, px_y, self.lens_cx, self.lens_cy,
+            self.px_x, self.px_y, self.korr, self.korr_r4, self.r_limit_mm
+        )
+
+    def distort_px(self, true_x_mm: float, true_y_mm: float) -> Tuple[float, float]:
+        """Rechnet wahre physikalische mm (relativ zur Linsenmitte) in Sensor-Pixel um."""
+        return Helfer.distort_point_px(
+            true_x_mm, true_y_mm, self.lens_cx, self.lens_cy,
+            self.px_x, self.px_y, self.korr, self.korr_r4, self.r_limit_mm
+        )
+
+    def project_to(
+        self,
+        x: float,
+        y: float,
+        src_center,
+        dst_optics: "OpticsProfile",
+        dst_center,
+    ) -> Optional[Tuple[float, float]]:
+        """Projiziert einen Punkt (px) dieser Kamera über reale mm auf die Ziel-Kamera."""
+        if not (src_center and dst_center and len(src_center) == 2 and len(dst_center) == 2):
+            return None
+        sx, sy = self.undistort_mm(float(x), float(y))
+        snx, sny = self.undistort_mm(float(src_center[0]), float(src_center[1]))
+        dnx, dny = dst_optics.undistort_mm(float(dst_center[0]), float(dst_center[1]))
+        return dst_optics.distort_px(dnx + (sx - snx), dny + (sy - sny))
+
 
 class Helfer:
     

@@ -3,7 +3,7 @@ import numpy as np
 import time
 from datetime import datetime
 import math
-from HelperDeLuebs import Helfer  # <--- NEU: Für die Linsen-Mathematik
+from HelperDeLuebs import Helfer, OpticsProfile
 
 class TargetDetector:
     """
@@ -102,29 +102,36 @@ class TargetDetector:
         #     'right': { ... analog ... }
         # }
         # =========================================================================
-        self.lens_cache = {}
-        for s_key, s_str in [('left', 'links'), ('right', 'rechts')]:
-            korr = self.config.getfloat('Kameras', f'linsen_verzerrung_{s_str}', fallback=0.0)
-            korr_r4 = self.config.getfloat('Kameras', f'linsen_verzerrung_{s_str}_r4', fallback=0.0)
-            cfg_lim = self.config.getfloat('Kameras', f'linsen_verzerrung_limit_{s_str}', fallback=0.0)
-
+        
+        #self.lens_cache = {}
+        
+        self.optics = {}
+        for s_key in ('left', 'right'):
             ref_img = getattr(self, f'ref_{s_key}', None)
             frame_shape = ref_img.shape[:2] if ref_img is not None else None
-            lcx, lcy = Helfer.get_optical_center_from_frame(self.config, s_key, frame_shape)
-            r_lim = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=cfg_lim)
-
-            self.lens_cache[s_key] = {
-                'korr': korr, 'korr_r4': korr_r4,
-                'lens_cx': lcx, 'lens_cy': lcy, 'r_limit_mm': r_lim,
-                'px_x': self.px_x_links if s_key == 'left' else self.px_x_rechts,
-                'px_y': self.px_y_links if s_key == 'left' else self.px_y_rechts
-            }
+            self.optics[s_key] = OpticsProfile.from_config(
+                self.config, s_key, targets=targets, frame_shape=frame_shape
+            )
         
         self.blur_kernel_size = self.config.getint('Erkennung', 'blur_kernel_size', fallback=7)
         # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
         self.verschiebungskorrektur = self.config.getboolean('Erkennung', 'verschiebungskorrektur', fallback=False)
         # --------------------------------------------------
 
+    ##ACHTUNG NUR ÜBERGANG!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    #@property
+    #def lens_cache(self):
+    #    """Übergangs-Kompatibilität für LaborContext (entfällt in Schritt 4)."""
+    #    return {
+    #        side: {
+    #            'korr': opt.korr, 'korr_r4': opt.korr_r4,
+    #            'lens_cx': opt.lens_cx, 'lens_cy': opt.lens_cy,
+    #            'r_limit_mm': opt.r_limit_mm,
+    #            'px_x': opt.px_x, 'px_y': opt.px_y,
+    #        }
+    #        for side, opt in self.optics.items()
+    #    }
+    
     def save_debug_image(self, name, image):
         # Der Live-Manager schiebt das Bild in die Warteschlange.
         # Der DummyManager (Labor) blockiert oder speichert physisch.
@@ -1015,21 +1022,18 @@ class TargetDetector:
             frame_shape = frame.shape[:2]
             if hasattr(self.sm, 'set_frame_shape'):
                 self.sm.set_frame_shape(side, frame_shape)
-            if side in self.lens_cache:
-                lcx, lcy = Helfer.get_optical_center_from_frame(self.config, side, frame_shape)
-                self.lens_cache[side]['lens_cx'] = lcx
-                self.lens_cache[side]['lens_cy'] = lcy
-
+            if side in self.optics:
+                self.optics[side] = self.optics[side].with_frame_shape(self.config, side, frame_shape)
+            #if side in self.lens_cache:
+            #    lcx, lcy = Helfer.get_optical_center_from_frame(self.config, side, frame_shape)
+            #    self.lens_cache[side]['lens_cx'] = lcx
+            #    self.lens_cache[side]['lens_cy'] = lcy
+            
         #k = self.blur_kernel_size
         
         ## ---> ELA-FIX: Wenn der Blur-Kernel 0 (oder ungültig) ist, 
         ## überspringen wir den Gauß-Filter komplett und nehmen das rohe Bild! <---
-        #if k > 0 and k % 2 == 1:
-        #    #bgr_blur = cv2.GaussianBlur(frame, (k, k), 0)
-        #    bgr_blur = self.apply_blur(frame)
-        #else:
-        #    bgr_blur = frame.copy()
-        
+                
         bgr_blur = self.apply_blur(frame)
         
         if side == 'left': 
@@ -1068,25 +1072,23 @@ class TargetDetector:
         der beiden Ellipsen-Halbachsen (radial & tangential) aus draw_smart_ellipse.
         """
         base_r_px = self.get_caliber_radius(side)
-        lc = self.lens_cache.get(side)
-        if not lc or (lc['korr'] == 0.0 and lc['korr_r4'] == 0.0):
+        opt = self.optics.get(side)
+        if not opt or (opt.korr == 0.0 and opt.korr_r4 == 0.0):
             return base_r_px
             
-        dx_mm = (x_px - lc['lens_cx']) / lc['px_x']
-        dy_mm = (y_px - lc['lens_cy']) / lc['px_y']
+        dx_mm = (x_px - opt.lens_cx) / opt.px_x
+        dy_mm = (y_px - opt.lens_cy) / opt.px_y
         r_mm_center = math.hypot(dx_mm, dy_mm)
         
         if r_mm_center <= 0.05:
             return base_r_px
             
-        # Exakt dieselbe Skalierungsberechnung wie in Helfer.draw_smart_ellipse (is_hit=True):
         r_cal_mm = self.caliber_durchmesser / 2.0
-        scale_tangential, _ = Helfer.get_ellipse_scales(r_mm_center, lc['korr'], lc['korr_r4'], r_limit=lc['r_limit_mm'])
+        scale_tangential, _ = Helfer.get_ellipse_scales(r_mm_center, opt.korr, opt.korr_r4, r_limit=opt.r_limit_mm)
         
         r_eval = abs(r_mm_center - (r_cal_mm / 2.0))
-        _, scale_radial = Helfer.get_ellipse_scales(r_eval, lc['korr'], lc['korr_r4'], r_limit=lc['r_limit_mm'])
+        _, scale_radial = Helfer.get_ellipse_scales(r_eval, opt.korr, opt.korr_r4, r_limit=opt.r_limit_mm)
         
-        # Mittelwert aus beiden Ellipsen-Radien (große + kleine Halbachse durch 2)
         avg_lens_scale = max(0.5, min(1.5, 0.5 * (scale_radial + scale_tangential)))
         return base_r_px * avg_lens_scale
 

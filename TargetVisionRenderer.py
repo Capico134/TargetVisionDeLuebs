@@ -3,7 +3,7 @@ import numpy as np
 import time
 import math
 import os
-from HelperDeLuebs import Helfer
+from HelperDeLuebs import Helfer, OpticsProfile
 
 class TargetVisionRenderer:
     def __init__(self, tracker):
@@ -56,33 +56,24 @@ class TargetVisionRenderer:
     def refresh_settings(self):
         """Holt sich frische Anzeige-Parameter aus der Config"""
         config = self.tracker.config
-        #self.darstellung_ohne_weissabgleich = config.getboolean('Anzeige', 'darstellung_ohne_weissabgleich', fallback=True)
         self.ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.serien_gruppierung = config.getint('Anzeige', 'serien_gruppierung', fallback=0)
-        self.linsen_verzerrung_links = config.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0)
-        self.linsen_verzerrung_rechts = config.getfloat('Kameras', 'linsen_verzerrung_rechts', fallback=0.0)
         self.treffer_zoom = config.getfloat('Anzeige', 'treffer_zoom', fallback=3.0)
         self.treffer_anzeigedauer = config.getfloat('Anzeige', 'treffer_anzeigedauer', fallback=4.0)
         self.nachkommastellen = config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
-        # =====================================================================
-        # ---> NEU: Einmaliges Caching der Kalibrierungs- und Linsendaten <---
-        # =====================================================================
-        self.cam_settings = {}
+
+        dm = getattr(self.tracker, 'dm', None)
+        targets = dm.load_targets() if dm else {}
         sm_shapes = getattr(getattr(self.tracker, 'sm', None), 'frame_shapes', {})
-        for side in ['left', 'right']:
-            seite_str = "links" if side == 'left' else "rechts"
-            px_x = config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
-            px_y = config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
-            korrektur = self.linsen_verzerrung_links if side == 'left' else self.linsen_verzerrung_rechts
-            korr_r4 = config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-            frame_shape = sm_shapes.get(side)
-            lens_cx, lens_cy = Helfer.get_optical_center_from_frame(config, side, frame_shape)
-            self.cam_settings[side] = {
-                'px_x': px_x, 'px_y': px_y,
-                'korrektur': korrektur, 'korr_r4': korr_r4,
-                'lens_cx': lens_cx, 'lens_cy': lens_cy,
-                'frame_shape': frame_shape
-            }
+
+        self.optics = {
+            side: OpticsProfile.from_config(
+                config, side, targets=targets,
+                frame_shape=sm_shapes.get(side),
+                use_official_caliber=True
+            )
+            for side in ('left', 'right')
+        }
 
     def _init_logo(self):
         """Lädt und skaliert das Logo einmalig beim Start"""
@@ -666,30 +657,37 @@ class TargetVisionRenderer:
             roi = camera_rois[side]
             
             aktive_scheibe = self.tracker.config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
-            targets = self.tracker.dm.load_targets() 
-            
-            if self.ringwertung_aktiv and aktive_scheibe in targets:
-                kaliber_mm = float(targets[aktive_scheibe].get('kaliber_mm', 4.5))
-            else:
-                kaliber_mm = self.tracker.config.getfloat('Erkennung', 'caliber_durchmesser', fallback=4.5)
-    
-            seite_str = "links" if side == 'left' else "rechts"
-            config_limit = self.tracker.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
-            r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=config_limit)
-            # ---> Daten blitzschnell aus dem RAM holen (NUR 1x PRO SEITE!) <---    
-            c_set = self.cam_settings[side]
+            targets = self.tracker.dm.load_targets()
+
             active_frame = frame_l if side == 'left' else frame_r
-            if active_frame is not None and active_frame.shape[:2] != c_set.get('frame_shape'):
-                new_lcx, new_lcy = Helfer.get_optical_center_from_frame(
+            if active_frame is not None:
+                self.optics[side] = self.optics[side].with_frame_shape(
                     self.tracker.config, side, active_frame.shape[:2]
                 )
-                c_set['lens_cx'] = new_lcx
-                c_set['lens_cy'] = new_lcy
-                c_set['frame_shape'] = active_frame.shape[:2]
 
-            px_x, px_y = c_set['px_x'], c_set['px_y']
-            korrektur, korr_r4 = c_set['korrektur'], c_set['korr_r4']
-            lens_cx, lens_cy = c_set['lens_cx'], c_set['lens_cy']
+            opt = self.optics[side]
+            px_x, px_y = opt.px_x, opt.px_y
+            korrektur, korr_r4 = opt.korr, opt.korr_r4
+            lens_cx, lens_cy = opt.lens_cx, opt.lens_cy
+            kaliber_mm, r_limit_mm = opt.kaliber_mm, opt.r_limit_mm
+    
+            #seite_str = "links" if side == 'left' else "rechts"
+            #config_limit = self.tracker.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
+            #r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=config_limit)
+            ## ---> Daten blitzschnell aus dem RAM holen (NUR 1x PRO SEITE!) <---    
+            #c_set = self.cam_settings[side]
+            #active_frame = frame_l if side == 'left' else frame_r
+            #if active_frame is not None and active_frame.shape[:2] != c_set.get('frame_shape'):
+            #    new_lcx, new_lcy = Helfer.get_optical_center_from_frame(
+            #        self.tracker.config, side, active_frame.shape[:2]
+            #    )
+            #    c_set['lens_cx'] = new_lcx
+            #    c_set['lens_cy'] = new_lcy
+            #    c_set['frame_shape'] = active_frame.shape[:2]
+            #
+            #px_x, px_y = c_set['px_x'], c_set['px_y']
+            #korrektur, korr_r4 = c_set['korrektur'], c_set['korr_r4']
+            #lens_cx, lens_cy = c_set['lens_cx'], c_set['lens_cy']
             
             z, ox, oy = zoom_params[side]
             # ---> Dezent ein kleines gelbes Kreuz für die Linsen-Mitte einzeichnen (beim "Ringe" Modus) <---

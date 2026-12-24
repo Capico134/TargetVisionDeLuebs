@@ -44,8 +44,9 @@ def scan_project():
             
         try:
             tree = ast.parse(content)
-        except Exception:
-            continue
+        except Exception as e:
+          print(f"❌ Syntaxfehler in {filepath}: {e}")
+          continue
             
         classes = []
         functions = []

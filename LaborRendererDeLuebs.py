@@ -14,7 +14,7 @@ import math
 from PIL import Image, ImageTk
 import time
 import tkinter as tk
-from HelperDeLuebs import Helfer
+from HelperDeLuebs import Helfer, OpticsProfile
 
 class LaborRenderer:
     def __init__(self, app):
@@ -25,7 +25,7 @@ class LaborRenderer:
         ctx = getattr(self.app, 'current_context', None)
         if not ctx or ctx.live_img is None: return
         t_start = time.perf_counter()
-
+        
         # Alle Dimensionen aus dem Paket holen
         h, w = ctx.live_img.shape[:2]
         
@@ -204,14 +204,11 @@ class LaborRenderer:
         # ---> SEIDEN-MUSTER: Alle Linsendaten kommen bequem und fertig serviert aus dem Paket! <---
         side = getattr(self.app, 'current_side', self.app.active_camera_var.get())
         
-        px_x = ctx.px_x
-        px_y = ctx.px_y
-        korrektur = ctx.korrektur
-        korr_r4 = ctx.korr_r4
-        lens_cx = ctx.lens_cx
-        lens_cy = ctx.lens_cy
-        kaliber_mm = ctx.kaliber_mm
-        r_limit_mm = ctx.r_limit_mm
+        opt = ctx.optics
+        px_x, px_y = opt.px_x, opt.px_y
+        korrektur, korr_r4 = opt.korr, opt.korr_r4
+        lens_cx, lens_cy = opt.lens_cx, opt.lens_cy
+        kaliber_mm, r_limit_mm = opt.kaliber_mm, opt.r_limit_mm
         
         # Meta-Daten holen wir uns noch aus der App, da sie GUI-global sind
         d_config = self.app.package_data['config']
@@ -651,55 +648,30 @@ class LaborRenderer:
         side = getattr(self.app, 'current_side', self.app.active_camera_var.get())
         seite_str = "links" if side == 'left' else "rechts"
         
+        ctx = getattr(self.app, 'current_context', None)
         if getattr(self.app, 'package_data', None) and self.app.package_data.get('config'):
             d_config = self.app.package_data['config']
             targets = self.app.package_data['targets']
-            px_x = d_config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
-            px_y = d_config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
-            korrektur, korr_r4 = d_config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0), d_config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-            
-            #lens_cx = (d_config.getint('Kameras', f'cam_width_{seite_str}', fallback=1280) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_left', fallback=0) + d_config.getint('Kameras', f'lens_offset_x_{seite_str}', fallback=0)
-            #lens_cy = (d_config.getint('Kameras', f'cam_height_{seite_str}', fallback=720) / 2.0) - d_config.getint("Crop_Links" if side == 'left' else "Crop_Rechts", 'cut_top', fallback=0) + d_config.getint('Kameras', f'lens_offset_y_{seite_str}', fallback=0)
-            ctx = getattr(self.app, 'current_context', None)
             frame_shape = ctx.live_img.shape[:2] if (ctx and ctx.live_img is not None) else None
-            lens_cx, lens_cy = Helfer.get_optical_center_from_frame(d_config, side, frame_shape)
-            
-            aktive_scheibe = d_config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
-            #targets = self.app.dm.load_targets()
-            kaliber_mm = float(targets[aktive_scheibe].get('kaliber_mm', 4.5)) if aktive_scheibe in targets and d_config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False) else d_config.getfloat('Erkennung', 'caliber_durchmesser', fallback=4.5)
-            r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=d_config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0))
+            opt = OpticsProfile.from_config(
+                d_config, side, targets=targets,
+                frame_shape=frame_shape, use_official_caliber=True
+            )
+        elif ctx is not None:
+            opt = ctx.optics
         else:
-            px_x, px_y, korrektur, korr_r4, lens_cx, lens_cy, kaliber_mm, r_limit_mm = 5.0, 5.0, 0.0, 0.0, 640, 360, 4.5, 25.0
+            opt = OpticsProfile()
 
-        #vp_x_orig = vp_x / self.app.current_scale
-        #vp_y_orig = vp_y / self.app.current_scale
-        #
-        ## 1. Crosshair auf der LINKEN Übersicht zeichnen
-        #Helfer.draw_smart_ellipse(
-        #    img=temp_img, center_x=real_x, center_y=real_y, radius_mm=kaliber_mm/2.0, color=(0, 0, 255),
-        #    px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4, lens_cx=lens_cx, lens_cy=lens_cy,
-        #    thickness=2, dashed=False, is_hit=True, zoom_params=(1.0, -vp_x_orig, -vp_y_orig),
-        #    scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=r_limit_mm
-        #)
-        #
-        ## 2. Crosshair auf der RECHTEN Render-Ansicht zeichnen (Der Klon)
-        #mirror_ox = self.app.current_img_w / self.app.current_scale
-        #Helfer.draw_smart_ellipse(
-        #    img=temp_img, center_x=real_x, center_y=real_y, radius_mm=kaliber_mm/2.0, color=(0, 0, 255),
-        #    px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4, lens_cx=lens_cx, lens_cy=lens_cy,
-        #    thickness=2, dashed=False, is_hit=True, zoom_params=(1.0, mirror_ox - vp_x_orig, -vp_y_orig),
-        #    scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=r_limit_mm
-        #)
-        
         vp_x_orig = vp_x / self.app.current_scale
         vp_y_orig = vp_y / self.app.current_scale
         # ---> FIX: Nur exklusiv spiegeln! Ist die Maus links, zeichne rechts (und umgekehrt)
         mirror_ox = (self.app.current_img_w / self.app.current_scale) if is_left else 0.0
         Helfer.draw_smart_ellipse(
-            img=temp_img, center_x=real_x, center_y=real_y, radius_mm=kaliber_mm/2.0, color=(0, 0, 255),
-            px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4, lens_cx=lens_cx, lens_cy=lens_cy,
+            img=temp_img, center_x=real_x, center_y=real_y, radius_mm=opt.kaliber_mm / 2.0, color=(0, 0, 255),
+            px_x=opt.px_x, px_y=opt.px_y, korrektur=opt.korr, korr_r4=opt.korr_r4,
+            lens_cx=opt.lens_cx, lens_cy=opt.lens_cy,
             thickness=2, dashed=False, is_hit=True, zoom_params=(1.0, mirror_ox - vp_x_orig, -vp_y_orig),
-            scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=r_limit_mm
+            scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=opt.r_limit_mm
         )
         
         self.app.tk_image = ImageTk.PhotoImage(Image.fromarray(temp_img))

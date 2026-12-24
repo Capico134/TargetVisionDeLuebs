@@ -14,6 +14,7 @@ from tkinter import filedialog, ttk, messagebox
 
 from DetectionDeLuebs import TargetDetector
 from StateManagerDeLuebs import StateManager
+from HelperDeLuebs import OpticsProfile
 
 # =========================================================================
 # ---> NEU HIER: Der Dummy-Manager ist ins Model umgezogen! <---
@@ -61,16 +62,18 @@ class FrameContext:
     diff_gesamt_image: np.ndarray
     masks_snapshot: Dict[str, Optional[np.ndarray]] = field(default_factory=dict)
     
-    #Nur Dummy Fallback-Werte:
-    # ---> NEU: Optische Parameter für den Renderer <---
-    px_x: float = 5.0
-    px_y: float = 5.0
-    korrektur: float = 0.0
-    korr_r4: float = 0.0
-    lens_cx: float = 640.0
-    lens_cy: float = 360.0
-    r_limit_mm: float = 25.0
-    kaliber_mm: float = 4.5
+    ##Nur Dummy Fallback-Werte:
+    ## ---> NEU: Optische Parameter für den Renderer <---
+    #px_x: float = 5.0
+    #px_y: float = 5.0
+    #korrektur: float = 0.0
+    #korr_r4: float = 0.0
+    #lens_cx: float = 640.0
+    #lens_cy: float = 360.0
+    #r_limit_mm: float = 25.0
+    #kaliber_mm: float = 4.5
+    
+    optics: OpticsProfile = field(default_factory=OpticsProfile)
     
     # ---> NEU: Der Nullpunkt für diesen Frame <---
     nullpunkt: Optional[tuple] = None
@@ -169,7 +172,10 @@ class LaborContext:
         #print(f"🛑 DEBUG CONTEXT [Bild 0]: Hole Nullpunkt aus StateManager -> {np_ref}") # <--- NEU
         
         # 4. Optische Parameter des Detectors auslesen
-        lc = detector.lens_cache.get(side, {})
+        #lc = detector.lens_cache.get(side, {})
+        
+        # 4. Optische Parameter des Detectors auslesen
+        opt = detector.optics.get(side, OpticsProfile())
 
         # ---> DER FIX: Wir trennen die Ansichten für Frame 0! <---
         # orig_img = Was im Labor auf der rechten Seite (Modus 5) gezeigt wird (mit alten Löchern)
@@ -190,14 +196,17 @@ class LaborContext:
             abrisskante=None,
             
             # ---> OPTISCHE DATEN FÜR BILD 0 INS PAKET LEGEN <---
-            px_x=lc.get('px_x', 5.0),
-            px_y=lc.get('px_y', 5.0),
-            korrektur=lc.get('korr', 0.0),
-            korr_r4=lc.get('korr_r4', 0.0),
-            lens_cx=lc.get('lens_cx', 640.0),
-            lens_cy=lc.get('lens_cy', 360.0),
-            r_limit_mm=lc.get('r_limit_mm', 25.0),
-            kaliber_mm=detector.caliber_durchmesser,
+            #px_x=lc.get('px_x', 5.0),
+            #px_y=lc.get('px_y', 5.0),
+            #korrektur=lc.get('korr', 0.0),
+            #korr_r4=lc.get('korr_r4', 0.0),
+            #lens_cx=lc.get('lens_cx', 640.0),
+            #lens_cy=lc.get('lens_cy', 360.0),
+            #r_limit_mm=lc.get('r_limit_mm', 25.0),
+            #kaliber_mm=detector.caliber_durchmesser,
+            
+            optics=opt,
+            
             nullpunkt=np_ref,
             
             shift_vector=(0, 0),
@@ -409,7 +418,8 @@ class LaborContext:
                 if state_s is not None:
                     masks_snap[s] = self._safe_copy(state_s.cumulative_mask)
 
-            lc = detector.lens_cache.get(f_side, {})
+            #lc = detector.lens_cache.get(f_side, {})
+            opt = detector.optics.get(f_side, OpticsProfile())
             cache_bucket[i] = FrameContext(
                 frame_number=f_num - 1,
                 shots=cache_shots,
@@ -421,14 +431,17 @@ class LaborContext:
                 diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{f_side}")),
                 diff_gesamt_image=self._safe_copy(temp_state.cumulative_mask),
                 masks_snapshot=masks_snap,
-                px_x=lc.get('px_x', 5.0),
-                px_y=lc.get('px_y', 5.0),
-                korrektur=lc.get('korr', 0.0),
-                korr_r4=lc.get('korr_r4', 0.0),
-                lens_cx=lc.get('lens_cx', 640.0),
-                lens_cy=lc.get('lens_cy', 360.0),
-                r_limit_mm=lc.get('r_limit_mm', 25.0),
-                kaliber_mm=detector.caliber_durchmesser,
+                #px_x=lc.get('px_x', 5.0),
+                #px_y=lc.get('px_y', 5.0),
+                #korrektur=lc.get('korr', 0.0),
+                #korr_r4=lc.get('korr_r4', 0.0),
+                #lens_cx=lc.get('lens_cx', 640.0),
+                #lens_cy=lc.get('lens_cy', 360.0),
+                #r_limit_mm=lc.get('r_limit_mm', 25.0),
+                #kaliber_mm=detector.caliber_durchmesser,
+                
+                optics=opt,
+                
                 nullpunkt=d_sm.nullpunkts.get(f_side),
                 abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{f_side}")),
                 raw_diff=self._safe_copy(raw_diff),

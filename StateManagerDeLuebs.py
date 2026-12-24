@@ -7,7 +7,7 @@ import math
 from datetime import datetime
 import shutil
 import hashlib
-from HelperDeLuebs import Helfer
+from HelperDeLuebs import Helfer, OpticsProfile
 
 class HighscoreManager:
     """Adaptiert aus Shooting DeLübs: Verwaltet die highscore.json sicher."""
@@ -237,20 +237,13 @@ class StateManager:
         return Helfer.get_optical_center_from_frame(self.config, side, self.frame_shapes.get(side))
 
     def _get_optics(self, side):
-        """ELA: Liefert alle Optik-Parameter einer Seite als Tupel."""
-        seite_str = "links" if side == 'left' else "rechts"
-        px_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
-        px_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
-        korrektur = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}', fallback=0.0)
-        korr_r4 = self.config.getfloat('Kameras', f'linsen_verzerrung_{seite_str}_r4', fallback=0.0)
-        cx_linse, cy_linse = self._get_lens_center(side)
-
-        aktive_scheibe_id = self.config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
+        """ELA: Liefert das komplette OpticsProfile einer Seite."""
         targets = self.dm.load_targets()
-        config_limit = self.config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_str}', fallback=0.0)
-        r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe_id, config_limit_mm=config_limit)
-
-        return cx_linse, cy_linse, px_x, px_y, korrektur, korr_r4, r_limit_mm
+        return OpticsProfile.from_config(
+            self.config, side, targets=targets,
+            frame_shape=self.frame_shapes.get(side),
+            use_official_caliber=True
+        )
 
     def pixel_to_mm(self, side, cx, cy):
         """Rechnet Pixel-Koordinaten einer Kamera live in reale mm relativ zum Nullpunkt um."""
@@ -258,13 +251,9 @@ class StateManager:
         if not nullpunkt:
             return None
 
-        cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit = self._get_optics(side)
-        true_shot_x, true_shot_y = Helfer.undistort_point_mm(
-            cx, cy, cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
-        )
-        true_null_x, true_null_y = Helfer.undistort_point_mm(
-            nullpunkt[0], nullpunkt[1], cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
-        )
+        opt = self._get_optics(side)
+        true_shot_x, true_shot_y = opt.undistort_mm(cx, cy)
+        true_null_x, true_null_y = opt.undistort_mm(nullpunkt[0], nullpunkt[1])
         return true_shot_x - true_null_x, true_shot_y - true_null_y
 
     def mm_to_pixel(self, side, x_mm, y_mm):
@@ -273,14 +262,9 @@ class StateManager:
         if not nullpunkt:
             return None
 
-        cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit = self._get_optics(side)
-        true_null_x, true_null_y = Helfer.undistort_point_mm(
-            nullpunkt[0], nullpunkt[1], cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit
-        )
-        return Helfer.distort_point_px(
-            true_null_x + x_mm, true_null_y + y_mm,
-            cx_linse, cy_linse, px_x, px_y, korr, korr_r4, r_limit=r_limit
-        )
+        opt = self._get_optics(side)
+        true_null_x, true_null_y = opt.undistort_mm(nullpunkt[0], nullpunkt[1])
+        return opt.distort_px(true_null_x + x_mm, true_null_y + y_mm)
 
     def project_point(self, from_side, cx, cy, to_side):
         """Brücke zwischen zwei Kameras: Pixel (from_side) -> mm -> Pixel (to_side)."""
