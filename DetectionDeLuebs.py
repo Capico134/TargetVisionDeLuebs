@@ -932,7 +932,8 @@ class TargetDetector:
         
         if aktive_scheibe_id not in targets: return None
             
-        spiegel_mm = targets[aktive_scheibe_id].get('spiegel_durchmesser_mm', 30.5)
+        #spiegel_mm = targets[aktive_scheibe_id].get('spiegel_durchmesser_mm', 30.5)
+        spiegel_mm = float(targets[aktive_scheibe_id].get('spiegel_durchmesser_mm', 0.0) or 0.0)
         
         # 1. Bildverarbeitung (Brauchen wir so oder so für das Ausmessen des Spiegels / die rote Box)
         gray_frame = cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2GRAY)
@@ -957,7 +958,7 @@ class TargetDetector:
             punkt_gefunden = False
 
             # Stufe 1 (10m mit intaktem Mittelpunkt): Weißer-Punkt-Sniper im schwarzen Spiegel
-            if groesste_kontur is not None:
+            if spiegel_mm > 0.0 and groesste_kontur is not None:
                 mask = np.zeros_like(gray_frame)
                 cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
 
@@ -994,7 +995,9 @@ class TargetDetector:
         
         ideal_rx = int((spiegel_mm * config_x) / 2)
         ideal_ry = int((spiegel_mm * config_y) / 2)
-        is_erdnuss = (w > ideal_rx * 2.2) or (h > ideal_ry * 2.2)
+        is_erdnuss = (spiegel_mm > 0.0) and (groesste_kontur is not None) and (
+            (w > ideal_rx * 2.2) or (h > ideal_ry * 2.2)
+        )
 
         feedback_data = {
             'cx': cx, 'cy': cy,

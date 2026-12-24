@@ -759,18 +759,28 @@ class TargetVisionRenderer:
                 
                 if aktive_scheibe in targets:
                     target_data = targets[aktive_scheibe]
-                    spiegel_mm = float(target_data.get('spiegel_durchmesser_mm', 30.5))
-                    
-                    Helfer.draw_smart_ellipse(
-                        img=roi, center_x=feedback['cx'], center_y=feedback['cy'], 
-                        radius_mm=spiegel_mm / 2.0, color=(0, 255, 0), 
-                        px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
-                        lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
-                        thickness=1, dashed=True, is_hit=False, 
-                        zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
-                    )
-                    
+                    spiegel_mm = float(target_data.get('spiegel_durchmesser_mm', 0.0) or 0.0)
                     ringe = target_data.get('ringe_durchmesser_mm', {})
+
+                    if spiegel_mm > 0.0:
+                        Helfer.draw_smart_ellipse(
+                            img=roi, center_x=feedback['cx'], center_y=feedback['cy'], 
+                            radius_mm=spiegel_mm / 2.0, color=(0, 255, 0), 
+                            px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
+                            lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
+                            thickness=1, dashed=True, is_hit=False, 
+                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                        )
+                    elif '10' in ringe:
+                        Helfer.draw_smart_ellipse(
+                            img=roi, center_x=feedback['cx'], center_y=feedback['cy'], 
+                            radius_mm=float(ringe['10']) / 2.0, color=(0, 255, 0), 
+                            px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
+                            lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
+                            thickness=1, dashed=True, is_hit=False, 
+                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                        )
+                    
                     if ringe:
                         alle_durchmesser = sorted([float(d) for d in ringe.values()], reverse=True)
                         for d_mm in alle_durchmesser[:2]: 

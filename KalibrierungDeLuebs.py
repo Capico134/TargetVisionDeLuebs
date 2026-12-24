@@ -164,7 +164,7 @@ class Kalibrator:
             return
             
         removed_pt = self.app.calib_points.pop()
-        self.app.print_log("KALIB", f"Letzter Klick rückgängig gemacht (noch {len(self.app.calib_points)}/16 Punkte).", show_gui=True)
+        self.app.print_log("KALIB", f"Letzter Klick rückgängig gemacht (noch {len(self.app.calib_points)}/20 Punkte).", show_gui=True)
         
         self.app.renderer.update_image_display()
         self.update_calibration_instruction()  
@@ -179,29 +179,91 @@ class Kalibrator:
         self.app.print_log("KALIB", "Assistent manuell abgebrochen.", show_gui=True)
         self.app.renderer.update_image_display()
 
+    def _get_calib_rings(self, target_data):
+        """Ermittelt die Referenzringe inkl. lesbarer Ringnummern dynamisch aus zielscheiben.json."""
+        ringe_mm = target_data.get('ringe_durchmesser_mm', {})
+        spiegel_raw = float(target_data.get('spiegel_durchmesser_mm', 0.0) or 0.0)
+
+        def find_ring_key(diam_mm):
+            for k, v in ringe_mm.items():
+                if abs(float(v) - diam_mm) < 0.15:
+                    return str(k)
+            return None
+
+        # Äußerster Ring
+        if '1' in ringe_mm:
+            aussen_key, aussen_mm = '1', float(ringe_mm['1'])
+        elif ringe_mm:
+            aussen_key, aussen_mm = max(
+                ((str(k), float(v)) for k, v in ringe_mm.items()),
+                key=lambda item: item[1]
+            )
+        else:
+            aussen_key, aussen_mm = '1', (spiegel_raw * 2.0 if spiegel_raw > 0 else 100.0)
+
+        # Haupt-Referenzring (Schritte 1-8): Spiegel ODER automatisch gewählter Ring (~72% vom Außenring)
+        if spiegel_raw > 0.0:
+            anchor_mm = spiegel_raw
+            ring_k = find_ring_key(anchor_mm)
+            anchor_label = f"Schwarzer Spiegel ({ring_k}er-Ring)" if ring_k else "Schwarzer Spiegel"
+            anchor_short = f"Spiegel ({ring_k}er)" if ring_k else "Spiegel"
+            anchor_is_line = False
+        elif ringe_mm:
+            anchor_key, anchor_mm = min(
+                ((str(k), float(v)) for k, v in ringe_mm.items()),
+                key=lambda item: abs(item[1] - aussen_mm * 0.72)
+            )
+            anchor_label = f"{anchor_key}er-Ring"
+            anchor_short = f"{anchor_key}er-Ring"
+            anchor_is_line = True
+        else:
+            anchor_mm, anchor_label, anchor_short, anchor_is_line = 30.5, "Referenzring", "Referenz", True
+
+        neun_mm = float(ringe_mm.get('9', anchor_mm * 0.5))
+        sechs_mm = float(ringe_mm.get('6', anchor_mm * 1.5))
+
+        return {
+            'anchor_mm': anchor_mm,
+            'anchor_label': anchor_label,
+            'anchor_short': anchor_short,
+            'anchor_is_line': anchor_is_line,
+            'neun_mm': neun_mm,
+            'sechs_mm': sechs_mm,
+            'aussen_mm': aussen_mm,
+            'aussen_label': f"{aussen_key}er-Ring",
+        }
+
     def update_calibration_instruction(self):
         """Aktualisiert die Anweisungen für den Benutzer, je nachdem, wie viele Klicks schon erfolgt sind."""
+        d_config = self.app.package_data['config']
+        targets = self.app.package_data['targets']
+        aktive_scheibe = d_config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
+        rings = self._get_calib_rings(targets.get(aktive_scheibe, {}))
+
+        anchor = rings['anchor_label']
+        aussen = rings['aussen_label']
+
         steps = [
-            "1/20: Klicke auf den LINKEN Rand des schwarzen Spiegels",
-            "2/20: Klicke auf den RECHTEN Rand des schwarzen Spiegels",
-            "3/20: Klicke auf den OBEREN Rand des schwarzen Spiegels",
-            "4/20: Klicke auf den UNTEREN Rand des schwarzen Spiegels",
-            "5/20: Klicke DIAGONAL LINKS OBEN am schwarzen Spiegel",
-            "6/20: Klicke DIAGONAL RECHTS UNTEN am schwarzen Spiegel",
-            "7/20: Klicke DIAGONAL RECHTS OBEN am schwarzen Spiegel",
-            "8/20: Klicke DIAGONAL LINKS UNTEN am schwarzen Spiegel",
-            "9/20: Klicke auf den LINKEN Rand des 9er-Rings",
-            "10/20: Klicke auf den RECHTEN Rand des 9er-Rings",
-            "11/20: Klicke auf den OBEREN Rand des 9er-Rings",
-            "12/20: Klicke auf den UNTEREN Rand des 9er-Rings",
-            "13/20: Klicke auf den LINKEN Rand des 6er-Rings",
-            "14/20: Klicke auf den RECHTEN Rand des 6er-Rings",
-            "15/20: Klicke auf den OBEREN Rand des 6er-Rings",
-            "16/20: Klicke auf den UNTEREN Rand des 6er-Rings",
-            "17/20: Klicke auf den LINKEN Rand des äußersten Rings",
-            "18/20: Klicke auf den RECHTEN Rand des äußersten Rings",
-            "19/20: Klicke auf den OBEREN Rand des äußersten Rings",
-            "20/20: Klicke auf den UNTEREN Rand des äußersten Rings"
+            f"1/20: {anchor} -> LINKER Rand",
+            f"2/20: {anchor} -> RECHTER Rand",
+            f"3/20: {anchor} -> OBERER Rand",
+            f"4/20: {anchor} -> UNTERER Rand",
+            f"5/20: {anchor} -> DIAGONAL LINKS OBEN",
+            f"6/20: {anchor} -> DIAGONAL RECHTS UNTEN",
+            f"7/20: {anchor} -> DIAGONAL RECHTS OBEN",
+            f"8/20: {anchor} -> DIAGONAL LINKS UNTEN",
+            "9/20: 9er-Ring -> LINKER Rand",
+            "10/20: 9er-Ring -> RECHTER Rand",
+            "11/20: 9er-Ring -> OBERER Rand",
+            "12/20: 9er-Ring -> UNTERER Rand",
+            "13/20: 6er-Ring -> LINKER Rand",
+            "14/20: 6er-Ring -> RECHTER Rand",
+            "15/20: 6er-Ring -> OBERER Rand",
+            "16/20: 6er-Ring -> UNTERER Rand",
+            f"17/20: {aussen} (Außenring) -> LINKER Rand",
+            f"18/20: {aussen} (Außenring) -> RECHTER Rand",
+            f"19/20: {aussen} (Außenring) -> OBERER Rand",
+            f"20/20: {aussen} (Außenring) -> UNTERER Rand",
         ]
         
         if len(self.app.calib_points) < len(steps):
@@ -243,7 +305,7 @@ class Kalibrator:
         self.app.calib_points.append((real_x, real_y))
         
         schritt = len(self.app.calib_points)
-        self.app.print_log("KALIB", f"✓ Punkt {schritt}/16 gesetzt bei (X: {real_x}, Y: {real_y})", show_gui=True)
+        self.app.print_log("KALIB", f"✓ Punkt {schritt}/20 gesetzt bei (X: {real_x}, Y: {real_y})", show_gui=True)
         
         self.app.renderer.update_image_display()
         self.update_calibration_instruction()
@@ -271,22 +333,14 @@ class Kalibrator:
         target_data = targets[aktive_scheibe]
         
         try:
-            spiegel_mm = float(target_data.get('spiegel_durchmesser_mm', 30.5))
-            ringe_mm = target_data.get('ringe_durchmesser_mm', {})
-            neun_mm = float(ringe_mm.get('9', spiegel_mm * 0.5))
-            
-            # 6er Ring auslesen
-            sechs_mm = float(ringe_mm.get('6', spiegel_mm * 1.5)) 
-            
-            if '1' in ringe_mm:
-                aussen_mm = float(ringe_mm['1'])
-            else:
-                 aussen_mm = max([float(v) for v in ringe_mm.values()]) if ringe_mm else spiegel_mm * 2.0
-
-            # ---> ELA: Linienstärke aus der zielscheiben.json auslesen (Default 0.2 mm) <---
-            linienstaerke_mm = float(target_data.get('linienstaerke_mm', 0.2))
-            halbe_linie = linienstaerke_mm / 2.0
-            
+            rings = self._get_calib_rings(target_data)
+            spiegel_mm = rings['anchor_mm']
+            neun_mm = rings['neun_mm']
+            sechs_mm = rings['sechs_mm']
+            aussen_mm = rings['aussen_mm']
+            anchor_short = rings['anchor_short']
+            anchor_offset = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0 if rings['anchor_is_line'] else 0.0
+            halbe_linie = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0
         except ValueError:
             messagebox.showerror("Fehler", "Ungültige Millimeter-Werte in der zielscheiben.json!")
             return
@@ -525,7 +579,7 @@ class Kalibrator:
 
                 dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
                 
-                offset_mm = 0.0 if index < 8 else halbe_linie
+                offset_mm = anchor_offset if index < 8 else halbe_linie
                 dist_red_mm = dist_klick_mm + offset_mm
 
                 err_mm = dist_red_mm - r_soll
@@ -551,7 +605,7 @@ class Kalibrator:
                     valid_errs.append(abs(err_mm))
                     log_lines.append(f"  {lbl:<12} -> Abweichung: {err_px:>+5.1f} px  |  {err_mm:>+6.2f} mm")
                 
-                if "Spiegel" in section_name:
+                if start_index in (0, 4):
                     spiegel_errs.extend(valid_errs)
                 elif valid_errs:
                     avg = sum(valid_errs) / len(valid_errs)
@@ -560,8 +614,8 @@ class Kalibrator:
                     elif section_name == "Außenring": err_sum_a = avg
 
             add_validation("9er-Ring", neun_mm, r_9, ["Links", "Rechts", "Oben", "Unten"], [neun_l, neun_r, neun_o, neun_u], 8)
-            add_validation("Spiegel (Achsen)", spiegel_mm, r_s, ["Links", "Rechts", "Oben", "Unten"], [spiegel_l, spiegel_r, spiegel_o, spiegel_u], 0)
-            add_validation("Spiegel (Diag)", spiegel_mm, r_s, ["Links-Oben", "Rechts-Unten", "Rechts-Oben", "Links-Unten"], [diag1_o, diag1_u, diag2_o, diag2_u], 4)
+            add_validation(f"{anchor_short} (Achsen)", spiegel_mm, r_s, ["Links", "Rechts", "Oben", "Unten"], [spiegel_l, spiegel_r, spiegel_o, spiegel_u], 0)
+            add_validation(f"{anchor_short} (Diag)", spiegel_mm, r_s, ["Links-Oben", "Rechts-Unten", "Rechts-Oben", "Links-Unten"], [diag1_o, diag1_u, diag2_o, diag2_u], 4)
             err_sum_s = (sum(spiegel_errs) / len(spiegel_errs)) if spiegel_errs else None
             
             if has_sechs:
@@ -575,7 +629,7 @@ class Kalibrator:
             log_lines.append("\n" + "="*50)
             log_lines.append("Ø ABSOLUTE FEHLERABWEICHUNG:")
             log_lines.append(f"  9er-Ring  : {fmt_err(err_sum_9)}")
-            log_lines.append(f"  Spiegel   : {fmt_err(err_sum_s)}")
+            log_lines.append(f"  {anchor_short:<10}: {fmt_err(err_sum_s)}")
             if has_sechs:
                 log_lines.append(f"  6er-Ring  : {fmt_err(err_sum_6)}")
             log_lines.append(f"  Außenring : {fmt_err(err_sum_a)}")
@@ -666,7 +720,7 @@ class Kalibrator:
                     true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm)
                     dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
                     
-                    offset_mm = 0.0 if index < 8 else halbe_linie
+                    offset_mm = anchor_offset if index < 8 else halbe_linie
                     dist_red_mm = dist_klick_mm + offset_mm
                     
                     err_mm = dist_red_mm - r_target

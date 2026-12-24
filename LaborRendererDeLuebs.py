@@ -510,15 +510,12 @@ class LaborRenderer:
                 cv2.circle(combined, (final_x, final_y), 3, (0, 0, 255), -1)
         
         if hasattr(self.app, 'calib_points') and self.app.calib_points:
-            linienstaerke_mm, spiegel_mm, neun_mm, sechs_mm, aussen_mm = 0.2, 30.5, 5.5, 20.5, 45.5
+            linienstaerke_mm = 0.2
+            has_spiegel = True
             if aktive_scheibe in targets:
                 t_data = targets[aktive_scheibe]
                 linienstaerke_mm = float(t_data.get('linienstaerke_mm', 0.2))
-                spiegel_mm = float(t_data.get('spiegel_durchmesser_mm', 30.5))
-                ringe_mm = t_data.get('ringe_durchmesser_mm', {})
-                neun_mm = float(ringe_mm.get('9', spiegel_mm * 0.5))
-                sechs_mm = float(ringe_mm.get('6', spiegel_mm * 1.5))
-                aussen_mm = float(ringe_mm['1']) if '1' in ringe_mm else max([float(v) for v in ringe_mm.values()]) if ringe_mm else spiegel_mm * 2.0
+                has_spiegel = float(t_data.get('spiegel_durchmesser_mm', 0.0) or 0.0) > 0.0
 
             halbe_linie_mm = linienstaerke_mm / 2.0
             ref_cx = fb_cx if fb_cx is not None else lens_cx
@@ -536,7 +533,8 @@ class LaborRenderer:
 
                 if hasattr(self.app, 'package_data') and self.app.package_data and 'config' in self.app.package_data:
                     try:
-                        aktiver_linien_offset_mm = 0.0 if i < 8 else halbe_linie_mm
+                        #aktiver_linien_offset_mm = 0.0 if i < 8 else halbe_linie_mm
+                        aktiver_linien_offset_mm = 0.0 if (has_spiegel and i < 8) else halbe_linie_mm
                         true_cx, true_cy = Helfer.undistort_point_mm(ref_cx, ref_cy, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit_mm)
                         true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit_mm)
                         dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
