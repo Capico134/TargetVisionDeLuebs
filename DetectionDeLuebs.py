@@ -895,14 +895,18 @@ class TargetDetector:
         if tw >= w or th >= h or max_rx < 10 or max_ry < 10:
             return None
 
-        # 1. Synthetische Ring-Schablone zeichnen (leicht weichgezeichnet gegen Linsen-Drift)
+        # 1. Synthetische Ring-Schablone zeichnen (Toleranz skaliert automatisch mit px/mm)
+        px_avg = (px_x + px_y) / 2.0
+        line_thick = max(2, int(round(px_avg * 0.35)))
+        blur_k = max(3, int(round(px_avg * 0.6)) | 1)  # immer ungerade (z.B. 3 auf 50m, 11 auf 10m)
+
         template = np.zeros((th, tw), dtype=np.uint8)
         tcx, tcy = tw // 2, th // 2
         for d_mm in usable:
             rx = max(1, int(round((d_mm * px_x) / 2.0)))
             ry = max(1, int(round((d_mm * px_y) / 2.0)))
-            cv2.ellipse(template, (tcx, tcy), (rx, ry), 0, 0, 360, 255, 2, cv2.LINE_AA)
-        template = cv2.GaussianBlur(template, (3, 3), 0)
+            cv2.ellipse(template, (tcx, tcy), (rx, ry), 0, 0, 360, 255, line_thick, cv2.LINE_AA)
+        template = cv2.GaussianBlur(template, (blur_k, blur_k), 0)
 
         # 2. Black-Hat (dunkle Linien auf hell) + Top-Hat (helle Linien auf dunkel)
         bh_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
@@ -913,10 +917,13 @@ class TargetDetector:
         # 3. Korrelation suchen
         res = cv2.matchTemplate(lines, template, cv2.TM_CCOEFF_NORMED)
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
-        if max_val < 0.12:
+        cx_hit, cy_hit = float(max_loc[0] + tcx), float(max_loc[1] + tcy)
+        min_conf = 0.08 if px_avg >= 10.0 else 0.12
+        if max_val < min_conf:
+            self.log("SYSTEM", f"ℹ️ Ring-Korrelation zu schwach ({max_val*100:.1f}% < {min_conf*100:.1f}% bei X:{cx_hit:.0f} Y:{cy_hit:.0f}) -> Fallback.")
             return None
 
-        return float(max_loc[0] + tcx), float(max_loc[1] + tcy), float(max_val)
+        return cx_hit, cy_hit, float(max_val)
         
     def ninja_kalibrierungs_check(self, ref_bgr, side):
         """Findet den Nullpunkt mit dem unbestechlichen 'Weißen-Punkt-Sniper' oder holt ihn aus dem RAM."""
@@ -949,15 +956,8 @@ class TargetDetector:
         else:
             punkt_gefunden = False
 
-            # Hauptmethode (ELA für 10m & 50m): Blinde Ring-Korrelation
-            ring_hit = self._find_center_by_rings(gray_frame, side, targets[aktive_scheibe_id])
-            if ring_hit is not None:
-                cx, cy, conf = ring_hit
-                self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
-                punkt_gefunden = True
-
-            # Fallback A (10m): Weißer-Punkt-Sniper im schwarzen Spiegel
-            if not punkt_gefunden and groesste_kontur is not None:
+            # Stufe 1 (10m mit intaktem Mittelpunkt): Weißer-Punkt-Sniper im schwarzen Spiegel
+            if groesste_kontur is not None:
                 mask = np.zeros_like(gray_frame)
                 cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
 
@@ -974,10 +974,18 @@ class TargetDetector:
                     self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
                     punkt_gefunden = True
 
-            # Fallback B: Erdnuss-Mitte
+            # Stufe 2 (50m oder 10m ohne weißen Punkt): Blinde Ring-Korrelation
+            if not punkt_gefunden:
+                ring_hit = self._find_center_by_rings(gray_frame, side, targets[aktive_scheibe_id])
+                if ring_hit is not None:
+                    cx, cy, conf = ring_hit
+                    self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
+                    punkt_gefunden = True
+
+            # Stufe 3 (Notanker): Erdnuss-Mitte
             if not punkt_gefunden:
                 cx, cy = int(x + (w / 2)), int(y + (h / 2))
-                self.log("SYSTEM", f"⚠️ Keine Ringe & kein weißer Punkt! Fallback auf Erdnuss-Mitte.", True)
+                self.log("SYSTEM", "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
 
         # 3. Das Feedback-Objekt für den Renderer (GUI) zusammenbauen
         seite_str = "links" if side == 'left' else "rechts"
@@ -1033,8 +1041,10 @@ class TargetDetector:
             self.first_hit_frame['right'] = None
         self.save_debug_image(f"referenz_{side}", frame)
         feedback = None
+        #if self.ringwertung_aktiv:
+        #    feedback = self.ninja_kalibrierungs_check(bgr_blur, side)
         if self.ringwertung_aktiv:
-            feedback = self.ninja_kalibrierungs_check(bgr_blur, side)
+            feedback = self.ninja_kalibrierungs_check(frame, side)
             if feedback:
                 self.sm.set_nullpunkt(side, feedback['cx'], feedback['cy']) 
                 self.log("SYSTEM", f"🎯 Nullpunkt {side.upper()} gesetzt auf X:{int(feedback['cx'])} Y:{int(feedback['cy'])}", True)

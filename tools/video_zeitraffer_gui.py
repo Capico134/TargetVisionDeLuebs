@@ -193,8 +193,14 @@ def group_timeline_events(timeline, offset, merge_tol=0.5, include_match_start=T
     return events
 
 
-def detect_gap_suggestions(events, threshold_factor=1.75):
-    """Erkennt offensichtliche Lücken anhand des Median-Intervalls (ohne Match-Start) und erstellt Vorschläge."""
+def detect_gap_suggestions(
+    events,
+    threshold_factor=1.75,
+    video_duration=None,
+    extrapolate_to_end=True,
+    max_extrapolated=50,
+):
+    """Erkennt Lücken anhand des Median-Intervalls und extrapoliert optional bis zum Video-Ende."""
     active_times = sorted(
         e["t_video"] for e in events
         if e["active"] and e.get("source") != "Match-Start"
@@ -209,6 +215,8 @@ def detect_gap_suggestions(events, threshold_factor=1.75):
 
     existing_times = [e["t_video"] for e in events]
     suggestions = []
+
+    # 1. Lücken zwischen vorhandenen Treffern füllen
     for i in range(1, len(active_times)):
         t1, t2 = active_times[i - 1], active_times[i]
         gap = t2 - t1
@@ -225,6 +233,27 @@ def detect_gap_suggestions(events, threshold_factor=1.75):
                         "source": "Auto-Vorschlag",
                         "info": f"Lücke (~{median_gap:.1f}s Takt)",
                     })
+                    existing_times.append(t_sugg)
+
+    # 2. Bis zum Video-Ende extrapolieren
+    if extrapolate_to_end and video_duration is not None:
+        t_curr = active_times[-1] + median_gap
+        added = 0
+        # Kleiner Puffer am Ende, damit kein Vorschlag direkt auf der letzten Millisekunde klebt
+        end_limit = video_duration - max(1.0, median_gap * 0.25)
+        while t_curr <= end_limit and added < max_extrapolated:
+            if all(abs(t_curr - et) > 2.0 for et in existing_times):
+                suggestions.append({
+                    "active": True,
+                    "t_match": None,
+                    "t_video": t_curr,
+                    "source": "Auto-Vorschlag",
+                    "info": f"Extrapolation (~{median_gap:.1f}s Takt)",
+                })
+                existing_times.append(t_curr)
+                added += 1
+            t_curr += median_gap
+
     return suggestions, median_gap
 
 
@@ -840,7 +869,11 @@ class ZeitrafferApp:
         self._refresh_table()
 
     def _run_gap_detection(self):
-        suggestions, median_gap = detect_gap_suggestions(self.events)
+        suggestions, median_gap = detect_gap_suggestions(
+            self.events,
+            video_duration=self.video_duration,
+            extrapolate_to_end=True,
+        )
         if not suggestions:
             msg = (
                 f"Keine offensichtliche Lücke gefunden (Median-Abstand: {median_gap:.1f} s)."
@@ -848,12 +881,23 @@ class ZeitrafferApp:
             )
             messagebox.showinfo("Lückenanalyse", msg, parent=self.root)
             return
+
+        ext_count = sum(1 for s in suggestions if s["info"].startswith("Extrapolation"))
+        gap_count = len(suggestions) - ext_count
+
         self.events.extend(suggestions)
         self._refresh_table()
+
+        details = []
+        if gap_count:
+            details.append(f"{gap_count} Lücken-Vorschlag/-Vorschläge")
+        if ext_count:
+            details.append(f"{ext_count} bis Video-Ende extrapoliert")
+
         messagebox.showinfo(
             "Vorschläge ergänzt",
-            f"{len(suggestions)} Lücken-Vorschlag/-Vorschläge hinzugefügt (Basis-Takt: ~{median_gap:.1f} s).\n"
-            "Du kannst sie in der Tabelle anklicken, in der Vorschau prüfen, verschieben oder deaktivieren.",
+            f"{' und '.join(details)} hinzugefügt (Basis-Takt: ~{median_gap:.1f} s).\n"
+            "Dank Mehrfachauswahl kannst du unerwünschte Zeilen mit Entf schnell entfernen.",
             parent=self.root
         )
 

@@ -162,7 +162,33 @@ class MatchDetailWindow(tk.Toplevel):
                 self.orig_img_l = shift_pil_image(self.orig_img_l, 'l')
                 self.orig_img_r = shift_pil_image(self.orig_img_r, 'r')
                 # =========================================================================
-                
+                # Optikdaten beider Seiten für exakte Linsen-Projektion sichern
+                self.kaliber_mm = offizielles_kaliber_mm
+                self.optics = {}
+                for short_side, full_side, seite_de, img_obj in (
+                    ('l', 'left', 'links', self.orig_img_l),
+                    ('r', 'right', 'rechts', self.orig_img_r),
+                ):
+                    px_x = config.getfloat('Kameras', f'px_pro_mm_x_{seite_de}', fallback=5.0)
+                    px_y = config.getfloat('Kameras', f'px_pro_mm_y_{seite_de}', fallback=5.0)
+                    korr = config.getfloat('Kameras', f'linsen_verzerrung_{seite_de}', fallback=0.0)
+                    korr_r4 = config.getfloat('Kameras', f'linsen_verzerrung_{seite_de}_r4', fallback=0.0)
+                    cfg_limit = config.getfloat('Kameras', f'linsen_verzerrung_limit_{seite_de}', fallback=0.0)
+
+                    frame_shape = (img_obj.height, img_obj.width) if img_obj is not None else None
+                    lens_cx, lens_cy = Helfer.get_optical_center_from_frame(config, full_side, frame_shape)
+                    r_limit = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=cfg_limit)
+
+                    self.optics[short_side] = {
+                        'px_x': px_x,
+                        'px_y': px_y,
+                        'korr': korr,
+                        'korr_r4': korr_r4,
+                        'lens_cx': lens_cx,
+                        'lens_cy': lens_cy,
+                        'r_limit': r_limit,
+                        'center': self.match_metadata.get(f'center_{short_side}'),
+                    }
         except Exception as e:
             messagebox.showerror("Fehler beim Lesen", f"Das ZIP konnte nicht gelesen werden:\n{e}")
 
@@ -253,37 +279,130 @@ class MatchDetailWindow(tk.Toplevel):
 
         self.populate_data()
 
+    @property
+    def is_coupled(self) -> bool:
+        return bool(self.match_metadata.get("kamera_kopplung", False))
+
+    def _get_numbered_timeline(self):
+        """Liefert (timeline_idx, schuss_nr, hit) – bei Kopplung fortlaufend 1..N."""
+        if self.is_coupled:
+            return [(i, i + 1, hit) for i, hit in enumerate(self.timeline)]
+
+        numbered = []
+        counters = {"l": 0, "r": 0}
+        for i, hit in enumerate(self.timeline):
+            s = hit.get("s", "l")
+            counters[s] = counters.get(s, 0) + 1
+            numbered.append((i, counters[s], hit))
+        return numbered
+
+    def _project_hit_coords(self, hit, target_side: str):
+        """
+        Rechnet einen Treffer über echte physikalische mm (inkl. Linsenentzerrung
+        und -verzerrung beider Kameras) auf target_side um.
+        Rückgabe: (x_px, y_px, is_foreign) oder None.
+        """
+        src_side = hit.get("s", "l")
+        x = float(hit.get("x", 0.0))
+        y = float(hit.get("y", 0.0))
+
+        if src_side == target_side:
+            return x, y, False
+
+        if not self.is_coupled:
+            return None
+
+        src = getattr(self, "optics", {}).get(src_side)
+        dst = getattr(self, "optics", {}).get(target_side)
+        if not src or not dst:
+            return None
+
+        src_c = src.get("center")
+        dst_c = dst.get("center")
+        if not (src_c and dst_c and len(src_c) == 2 and len(dst_c) == 2):
+            return None
+        if (src_c[0] == 0 and src_c[1] == 0) or (dst_c[0] == 0 and dst_c[1] == 0):
+            return None
+
+        # 1. Quell-Treffer & Quell-Zentrum in wahre mm entzerren
+        shot_mm_x, shot_mm_y = Helfer.undistort_point_mm(
+            x, y,
+            src["lens_cx"], src["lens_cy"],
+            src["px_x"], src["px_y"],
+            src["korr"], src["korr_r4"],
+            src["r_limit"]
+        )
+        null_src_x, null_src_y = Helfer.undistort_point_mm(
+            float(src_c[0]), float(src_c[1]),
+            src["lens_cx"], src["lens_cy"],
+            src["px_x"], src["px_y"],
+            src["korr"], src["korr_r4"],
+            src["r_limit"]
+        )
+
+        # Physischer Versatz relativ zur Scheibenmitte (in mm)
+        rel_x_mm = shot_mm_x - null_src_x
+        rel_y_mm = shot_mm_y - null_src_y
+
+        # 2. Ziel-Zentrum entzerren, Versatz addieren und auf Ziel-Sensor verzerren
+        null_dst_x, null_dst_y = Helfer.undistort_point_mm(
+            float(dst_c[0]), float(dst_c[1]),
+            dst["lens_cx"], dst["lens_cy"],
+            dst["px_x"], dst["px_y"],
+            dst["korr"], dst["korr_r4"],
+            dst["r_limit"]
+        )
+        dst_true_x_mm = null_dst_x + rel_x_mm
+        dst_true_y_mm = null_dst_y + rel_y_mm
+
+        px, py = Helfer.distort_point_px(
+            dst_true_x_mm, dst_true_y_mm,
+            dst["lens_cx"], dst["lens_cy"],
+            dst["px_x"], dst["px_y"],
+            dst["korr"], dst["korr_r4"],
+            dst["r_limit"]
+        )
+        return px, py, True
+
+    def _draw_dashed_ellipse(self, draw, cx, cy, rx, ry, outline, width=1, dash_deg=12, gap_deg=8):
+        bbox = (cx - rx, cy - ry, cx + rx, cy + ry)
+        step = dash_deg + gap_deg
+        for start in range(0, 360, step):
+            draw.arc(bbox, start=start, end=min(360, start + dash_deg), fill=outline, width=width)
+
+    def _get_hit_radii_px(self, side: str):
+        opt = getattr(self, "optics", {}).get(side)
+        if opt and getattr(self, "kaliber_mm", None):
+            r_mm = self.kaliber_mm / 2.0
+            rx = max(2, int(round(r_mm * opt["px_x"] * self.zoom_factor)))
+            ry = max(2, int(round(r_mm * opt["px_y"] * self.zoom_factor)))
+            return rx, ry
+        base_r = self.radius_left if side == "l" else self.radius_right
+        r = max(2, int(round(base_r * self.zoom_factor)))
+        return r, r
+
     def populate_data(self):
         total_l, total_r = 0.0, 0.0
-        idx_l, idx_r = 1, 1
         hits_l, hits_r = [], []
 
-        # ---> NEU: Nachkommastellen für die Tabelle holen <---
         decimals = self.match_config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
 
-        for i, hit in enumerate(self.timeline):
+        for i, schuss_nr, hit in self._get_numbered_timeline():
             score = hit.get('score', 0.0)
             tag = ("high_score",) if score >= 10.0 else ()
 
             if hit['s'] == 'l' and getattr(self, 'tree_l', None):
-                # ---> DER FIX: Formatierung anpassen <---
-                self.tree_l.insert("", "end", iid=str(i), values=(idx_l, f"{score:.{decimals}f}"), tags=tag)
+                self.tree_l.insert("", "end", iid=str(i), values=(schuss_nr, f"{score:.{decimals}f}"), tags=tag)
                 total_l += score
-                idx_l += 1
                 hits_l.append(score)
             elif hit['s'] == 'r' and getattr(self, 'tree_r', None):
-                # ---> DER FIX: Formatierung anpassen <---
-                self.tree_r.insert("", "end", iid=str(i), values=(idx_r, f"{score:.{decimals}f}"), tags=tag)
+                self.tree_r.insert("", "end", iid=str(i), values=(schuss_nr, f"{score:.{decimals}f}"), tags=tag)
                 total_r += score
-                idx_r += 1
                 hits_r.append(score)
 
         if getattr(self, 'lbl_sum_l', None): self.lbl_sum_l.config(text=f"Gesamt: {total_l:.{decimals}f}")
         if getattr(self, 'lbl_sum_r', None): self.lbl_sum_r.config(text=f"Gesamt: {total_r:.{decimals}f}")
 
-        # =====================================================================
-        # ---> Serien-Auswertung einbinden <---
-        # =====================================================================
         ringwertung_aktiv = self.match_config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         serien_grp = self.match_config.getint('Anzeige', 'serien_gruppierung', fallback=0)
 
@@ -377,76 +496,61 @@ class MatchDetailWindow(tk.Toplevel):
         self.on_tree_select(None, None)
 
     def draw_hits(self, draw, side, font):
-        idx = 1
-        # Wählt vollautomatisch den linsenkorrigierten Radius für links ('l') oder rechts ('r')
-        base_r = self.radius_left if side == 'l' else self.radius_right
-        
-        for hit in self.timeline:
-            if hit['s'] == side:
-                # ---> DER FIX: Korrektes Runden vor der Integer-Wandlung für Subpixel-Präzision <---
-                cx = int(round(hit['x'] * self.zoom_factor))
-                cy = int(round(hit['y'] * self.zoom_factor))
-                score = hit.get('score', 0.0)
-                
-                # Auch den Radius sauber runden
-                r = int(round(base_r * self.zoom_factor))
-                
-                draw.ellipse((cx-r, cy-r, cx+r, cy+r), outline="red", width=1)
-                
-                id_str = str(idx)
-                
-                # ---> NEU: Zentrierte Nummern IM Kreis <---
-                try:
-                    bbox = font.getbbox(id_str)
-                    tw = bbox[2] - bbox[0]
-                    th = bbox[3] - bbox[1]
-                except AttributeError:
-                    tw, th = draw.textsize(id_str, font=font)
-                
-                # Exakt mittig setzen und auch hier korrekt runden
-                text_x = int(round(cx - (tw / 2.0)))
-                # Leichter optischer Ausgleich
-                text_y = int(round(cy - (th / 2.0) - (2.0 * self.zoom_factor))) 
-                
-                # Schwarzer Outline-Schatten für Kontrast auf hellen UND dunklen Löchern
-                outline_color = "black"
-                draw.text((text_x-1, text_y-1), id_str, fill=outline_color, font=font)
-                draw.text((text_x+1, text_y-1), id_str, fill=outline_color, font=font)
-                draw.text((text_x-1, text_y+1), id_str, fill=outline_color, font=font)
-                draw.text((text_x+1, text_y+1), id_str, fill=outline_color, font=font)
-                
-                color = "#00ff00" if score >= 10.0 else "#ffffff"
-                draw.text((text_x, text_y), id_str, fill=color, font=font)
-                
-                idx += 1
+        rx, ry = self._get_hit_radii_px(side)
+        soft_cyan = "#4da6b8"      # Dezent für projizierte Gegenseiten-Treffer
+        soft_cyan_txt = "#9ac8d2"
+
+        for _, schuss_nr, hit in self._get_numbered_timeline():
+            projected = self._project_hit_coords(hit, side)
+            if projected is None:
+                continue
+
+            x, y, is_foreign = projected
+            cx = int(round(x * self.zoom_factor))
+            cy = int(round(y * self.zoom_factor))
+            score = hit.get('score', 0.0)
+
+            if is_foreign:
+                self._draw_dashed_ellipse(draw, cx, cy, rx, ry, outline=soft_cyan, width=1)
+            else:
+                draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), outline="red", width=1)
+
+            id_str = str(schuss_nr)
+            try:
+                bbox = font.getbbox(id_str)
+                tw = bbox[2] - bbox[0]
+                th = bbox[3] - bbox[1]
+            except AttributeError:
+                tw, th = draw.textsize(id_str, font=font)
+
+            text_x = int(round(cx - (tw / 2.0)))
+            text_y = int(round(cy - (th / 2.0) - (2.0 * self.zoom_factor)))
+
+            for ox, oy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                draw.text((text_x + ox, text_y + oy), id_str, fill="black", font=font)
+
+            color = soft_cyan_txt if is_foreign else ("#00ff00" if score >= 10.0 else "#ffffff")
+            draw.text((text_x, text_y), id_str, fill=color, font=font)
 
     def on_tree_select(self, event, side):
-        # 1. Dummy-Aufrufe abfangen
         if side not in ('l', 'r'):
             return
-            
+
         tree = self.tree_l if side == 'l' else self.tree_r
-        if not tree: 
-            return # Sicherheitscheck, falls der Baum gar nicht existiert
-        
+        if not tree:
+            return
+
         selected = tree.selection()
-        if not selected: 
+        if not selected or getattr(self, '_ignore_selection', False):
             return
 
-        # Das zusätzliche Schutzschild gegen Endlosschleifen
-        if getattr(self, '_ignore_selection', False):
-            return
-
-        if getattr(self, 'orig_img_l', None) and getattr(self, 'canvas_l', None): 
+        if getattr(self, 'orig_img_l', None) and getattr(self, 'canvas_l', None):
             self.canvas_l.delete("highlight")
-        if getattr(self, 'orig_img_r', None) and getattr(self, 'canvas_r', None): 
+        if getattr(self, 'orig_img_r', None) and getattr(self, 'canvas_r', None):
             self.canvas_r.delete("highlight")
 
         self._ignore_selection = True
         try:
-            # =====================================================================
-            # ---> DER FIX: Vorher prüfen, ob die ANDERE Tabelle überhaupt existiert!
-            # =====================================================================
             if side == 'l' and getattr(self, 'tree_r', None) and self.tree_r.selection():
                 self.tree_r.selection_remove(self.tree_r.selection())
             elif side == 'r' and getattr(self, 'tree_l', None) and self.tree_l.selection():
@@ -454,22 +558,31 @@ class MatchDetailWindow(tk.Toplevel):
         finally:
             self._ignore_selection = False
 
-        # Timeline-Index aus der versteckten IID auslesen!
         timeline_idx = int(selected[0])
-        if timeline_idx < 0 or timeline_idx >= len(self.timeline): return
+        if timeline_idx < 0 or timeline_idx >= len(self.timeline):
+            return
 
         hit = self.timeline[timeline_idx]
-        
-        # ---> KORREKTES RUNDEN FÜR SUBPIXEL-PRÄZISION <---
-        cx = int(round(hit['x'] * self.zoom_factor))
-        cy = int(round(hit['y'] * self.zoom_factor))
-        
-        base_r = self.radius_left if hit['s'] == 'l' else self.radius_right
-        r = int(round(base_r * self.zoom_factor))
-        
-        canvas = self.canvas_l if hit['s'] == 'l' else self.canvas_r
-        if canvas:
-            canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#00ffff", width=3, tags="highlight")
+
+        for canvas_side, canvas in (('l', getattr(self, 'canvas_l', None)), ('r', getattr(self, 'canvas_r', None))):
+            if not canvas:
+                continue
+            projected = self._project_hit_coords(hit, canvas_side)
+            if projected is None:
+                continue
+
+            x, y, is_foreign = projected
+            cx = int(round(x * self.zoom_factor))
+            cy = int(round(y * self.zoom_factor))
+            rx, ry = self._get_hit_radii_px(canvas_side)
+
+            canvas.create_oval(
+                cx - rx, cy - ry, cx + rx, cy + ry,
+                outline="#4da6b8" if is_foreign else "#56b4c7",
+                width=2 if is_foreign else 3,
+                dash=(4, 3) if is_foreign else (),
+                tags="highlight"
+            )
 
 class HighscoreViewer:
     def __init__(self, root):
