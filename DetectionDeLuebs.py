@@ -871,6 +871,52 @@ class TargetDetector:
                     best_dist = dist_to_anker
                     
         return best_cand, tied_candidates
+
+    def _find_center_by_rings(self, gray_frame, side, target_data):
+        """ELA-Fallback: Findet das Scheibenzentrum über Black-Hat + synthetische Ring-Schablone."""
+        ringe = target_data.get('ringe_durchmesser_mm', {})
+        if not ringe:
+            return None
+
+        seite_str = "links" if side == 'left' else "rechts"
+        px_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
+        px_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
+        h, w = gray_frame.shape[:2]
+
+        # Die 4 innersten Ringe wählen, die sauber ins Bild passen
+        ring_diams = sorted(float(d) for d in ringe.values() if float(d) > 0)
+        usable = [d for d in ring_diams if (d * px_x < w * 0.85) and (d * px_y < h * 0.85)][:4]
+        if len(usable) < 2:
+            return None
+
+        max_rx = int(round((usable[-1] * px_x) / 2.0))
+        max_ry = int(round((usable[-1] * px_y) / 2.0))
+        tw, th = 2 * max_rx + 13, 2 * max_ry + 13
+        if tw >= w or th >= h or max_rx < 10 or max_ry < 10:
+            return None
+
+        # 1. Synthetische Ring-Schablone zeichnen (leicht weichgezeichnet gegen Linsen-Drift)
+        template = np.zeros((th, tw), dtype=np.uint8)
+        tcx, tcy = tw // 2, th // 2
+        for d_mm in usable:
+            rx = max(1, int(round((d_mm * px_x) / 2.0)))
+            ry = max(1, int(round((d_mm * px_y) / 2.0)))
+            cv2.ellipse(template, (tcx, tcy), (rx, ry), 0, 0, 360, 255, 2, cv2.LINE_AA)
+        template = cv2.GaussianBlur(template, (3, 3), 0)
+
+        # 2. Black-Hat (dunkle Linien auf hell) + Top-Hat (helle Linien auf dunkel)
+        bh_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+        blackhat = cv2.morphologyEx(gray_frame, cv2.MORPH_BLACKHAT, bh_kernel)
+        tophat = cv2.morphologyEx(gray_frame, cv2.MORPH_TOPHAT, bh_kernel)
+        lines = cv2.max(blackhat, tophat)
+
+        # 3. Korrelation suchen
+        res = cv2.matchTemplate(lines, template, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+        if max_val < 0.12:
+            return None
+
+        return float(max_loc[0] + tcx), float(max_loc[1] + tcy), float(max_val)
         
     def ninja_kalibrierungs_check(self, ref_bgr, side):
         """Findet den Nullpunkt mit dem unbestechlichen 'Weißen-Punkt-Sniper' oder holt ihn aus dem RAM."""
@@ -886,12 +932,12 @@ class TargetDetector:
         
         _, thresh = cv2.threshold(gray_frame, 100, 255, cv2.THRESH_BINARY_INV)
         contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if not contours: return None
-            
-        groesste_kontur = max(contours, key=cv2.contourArea)
-        if cv2.contourArea(groesste_kontur) < 1000: return None
-            
-        x, y, w, h = cv2.boundingRect(groesste_kontur)
+        groesste_kontur = max(contours, key=cv2.contourArea) if contours else None
+        if groesste_kontur is not None and cv2.contourArea(groesste_kontur) >= 1000:
+            x, y, w, h = cv2.boundingRect(groesste_kontur)
+        else:
+            groesste_kontur = None
+            x, y, w, h = 0, 0, gray_frame.shape[1], gray_frame.shape[0]
 
         # 2. ELA Bypass: Haben wir den Nullpunkt schon im StateManager gespeichert?
         nullpunkt = self.sm.nullpunkts.get(side)
@@ -901,26 +947,37 @@ class TargetDetector:
             cx, cy = nullpunkt
             punkt_gefunden = True
         else:
-            # Fallback (Erster Programmstart): Wir lassen den Sniper das Zentrum echt im Bild suchen
-            mask = np.zeros_like(gray_frame)
-            cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
-            
-            shrink_size = int(w * 0.15)
-            kernel = np.ones((shrink_size, shrink_size), np.uint8)
-            mask_shrunk = cv2.erode(mask, kernel, iterations=1)
-            
-            masked_gray = cv2.bitwise_and(gray_frame, gray_frame, mask=mask_shrunk)
-            blurred_gray = cv2.GaussianBlur(masked_gray, (5, 5), 0)
-            _, max_val, _, max_loc = cv2.minMaxLoc(blurred_gray)
-            
-            if max_val > 100:
-                cx, cy = max_loc
-                self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+            punkt_gefunden = False
+
+            # Hauptmethode (ELA für 10m & 50m): Blinde Ring-Korrelation
+            ring_hit = self._find_center_by_rings(gray_frame, side, targets[aktive_scheibe_id])
+            if ring_hit is not None:
+                cx, cy, conf = ring_hit
+                self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
                 punkt_gefunden = True
-            else:
+
+            # Fallback A (10m): Weißer-Punkt-Sniper im schwarzen Spiegel
+            if not punkt_gefunden and groesste_kontur is not None:
+                mask = np.zeros_like(gray_frame)
+                cv2.drawContours(mask, [groesste_kontur], -1, 255, -1)
+
+                shrink_size = max(1, int(w * 0.15))
+                kernel = np.ones((shrink_size, shrink_size), np.uint8)
+                mask_shrunk = cv2.erode(mask, kernel, iterations=1)
+
+                masked_gray = cv2.bitwise_and(gray_frame, gray_frame, mask=mask_shrunk)
+                blurred_gray = cv2.GaussianBlur(masked_gray, (5, 5), 0)
+                _, max_val, _, max_loc = cv2.minMaxLoc(blurred_gray)
+
+                if max_val > 100:
+                    cx, cy = max_loc
+                    self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+                    punkt_gefunden = True
+
+            # Fallback B: Erdnuss-Mitte
+            if not punkt_gefunden:
                 cx, cy = int(x + (w / 2)), int(y + (h / 2))
-                self.log("SYSTEM", f"⚠️ Kein weißer Punkt! Fallback auf Erdnuss-Mitte.", True)
-                punkt_gefunden = False
+                self.log("SYSTEM", f"⚠️ Keine Ringe & kein weißer Punkt! Fallback auf Erdnuss-Mitte.", True)
 
         # 3. Das Feedback-Objekt für den Renderer (GUI) zusammenbauen
         seite_str = "links" if side == 'left' else "rechts"
