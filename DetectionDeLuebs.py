@@ -659,6 +659,11 @@ class TargetDetector:
             # ---> NEU: Gewichtete Deckung für den endgültigen Sieger! <---
             final_hits = float(np.sum(cv2.bitwise_and(thresh_raw_final, target_mask))) / 255.0
             cov_best = (final_hits / total_template_pixels) * 100.0
+            if cov_best <= cov_zero:
+                best_dx, best_dy = 0, 0
+                final_shifted = coarse_shifted
+                thresh_raw_final = thresh_raw_coarse
+                cov_best = cov_zero
         else:
             final_shifted = coarse_shifted
             thresh_raw_final = thresh_raw_coarse
