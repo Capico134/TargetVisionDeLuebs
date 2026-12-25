@@ -525,6 +525,7 @@ class LaborApp:
         self.print_log("SYSTEM", "[Mittelklick]          : Ansicht auf den neuesten Schuss zentrieren")
         self.print_log("SYSTEM", "[Rechtsklick]          : Ansicht komplett zurücksetzen (Auto-Fit)")
         self.print_log("SYSTEM", "[ESC]                  : Aktionen abbrechen / Kalibrierungs-Klick zurück")
+        self.print_log("SYSTEM", "[Kalibrierung L<->R]   : Gelb = Ist-Treffer (diese Kamera) | Rot = Soll-Ziel (L/R-Mittelwert)")
         self.print_log("SYSTEM", "----------------------------------------------------------------------")    
 
         # ---> NEU: Alle fehlenden / geheilten Parameter aus GUI & AuditedConfigconfig_ram sammeln <---

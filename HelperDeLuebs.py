@@ -332,6 +332,15 @@ class Helfer:
         return lens_cx + true_x_mm * scale_fwd * px_x_ratio, lens_cy + true_y_mm * scale_fwd * px_y_ratio
 
     @staticmethod
+    def rotate_2d(x, y, angle_deg):
+        """Dreht einen 2D-Punkt (x, y) um den Ursprung (0, 0) um angle_deg Grad."""
+        if not angle_deg:
+            return x, y
+        rad = math.radians(angle_deg)
+        c, s = math.cos(rad), math.sin(rad)
+        return (x * c - y * s), (x * s + y * c)
+
+    @staticmethod
     def draw_smart_ellipse(img, center_x, center_y, radius_mm, color, 
                            px_x, px_y, korrektur, korr_r4=0.0,
                            lens_cx=None, lens_cy=None,

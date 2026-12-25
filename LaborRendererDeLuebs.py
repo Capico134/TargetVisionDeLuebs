@@ -528,29 +528,39 @@ class LaborRenderer:
                     cv2.circle(combined, (fx, final_y), 5, (0, 0, 0), -1)
                     cv2.circle(combined, (fx, final_y), 3, (0, 255, 255), -1)
 
+                coupled_data = getattr(self.app, 'coupled_calib_data', None)
                 if hasattr(self.app, 'package_data') and self.app.package_data and 'config' in self.app.package_data:
                     try:
-                        #aktiver_linien_offset_mm = 0.0 if i < 8 else halbe_linie_mm
-                        aktiver_linien_offset_mm = 0.0 if (has_spiegel and i < 8) else halbe_linie_mm
                         true_cx, true_cy = Helfer.undistort_point_mm(ref_cx, ref_cy, lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit_mm)
-                        true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit_mm)
-                        dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
 
-                        if dist_klick_mm > 0:
+                        if coupled_data and i < len(coupled_data):
+                            # Gekoppelter Modus: Rot = gemittelter L/R-Sollpunkt in Pixeln
+                            soll_x_mm, soll_y_mm = coupled_data[i]['soll_mm']
+                            true_red_x = true_cx + soll_x_mm
+                            true_red_y = true_cy + soll_y_mm
+                        else:
+                            # 20-Punkte-Ringmodus: Rot = Klick + halbe Ring-Linienstärke
+                            aktiver_linien_offset_mm = 0.0 if (has_spiegel and i < 8) else halbe_linie_mm
+                            true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], lens_cx, lens_cy, px_x, px_y, korrektur, korr_r4, r_limit_mm)
+                            dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
+                            if dist_klick_mm <= 0:
+                                continue
                             ux, uy = (true_klick_x - true_cx) / dist_klick_mm, (true_klick_y - true_cy) / dist_klick_mm
                             true_red_x = true_cx + ux * (dist_klick_mm + aktiver_linien_offset_mm)
                             true_red_y = true_cy + uy * (dist_klick_mm + aktiver_linien_offset_mm)
-                            r_true_lens = math.hypot(true_red_x, true_red_y)
-                            scale_fwd = Helfer.distort_radius(r_true_lens, korrektur, korr_r4, r_limit=r_limit_mm) / r_true_lens if r_true_lens > 0 else 1.0
 
-                            soll_px_x = lens_cx + true_red_x * scale_fwd * px_x
-                            soll_px_y = lens_cy + true_red_y * scale_fwd * px_y
+                        r_true_lens = math.hypot(true_red_x, true_red_y)
+                        scale_fwd = Helfer.distort_radius(r_true_lens, korrektur, korr_r4, r_limit=r_limit_mm) / r_true_lens if r_true_lens > 0 else 1.0
 
-                            m_scaled_x = round(soll_px_x * self.app.current_scale) + getattr(self.app, 'pad_x', 0) - vp_x
-                            m_scaled_y = round(soll_px_y * self.app.current_scale) + getattr(self.app, 'pad_y', 0) - vp_y
-                            for mx in [m_scaled_x, m_scaled_x + self.app.current_img_w]:
-                                cv2.circle(combined, (mx, m_scaled_y), 3, (0, 0, 255), -1)
-                    except Exception: pass
+                        soll_px_x = lens_cx + true_red_x * scale_fwd * px_x
+                        soll_px_y = lens_cy + true_red_y * scale_fwd * px_y
+
+                        m_scaled_x = round(soll_px_x * self.app.current_scale) + getattr(self.app, 'pad_x', 0) - vp_x
+                        m_scaled_y = round(soll_px_y * self.app.current_scale) + getattr(self.app, 'pad_y', 0) - vp_y
+                        for mx in [m_scaled_x, m_scaled_x + self.app.current_img_w]:
+                            cv2.circle(combined, (mx, m_scaled_y), 3, (0, 0, 255), -1)
+                    except Exception:
+                        pass
                 
         # =========================================================================
         # ---> Optische Linsen-Mitte zur Kontrolle (mit Rand-Pfeil, falls außerhalb) <---

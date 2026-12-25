@@ -173,6 +173,7 @@ class StateManager:
         self.ringwertung_aktiv = config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.nachkommastellen = config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1) # <--- NEU HINZUFÜGEN
         self.kamera_kopplung = self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
+        self.kamera_kopplung_rotation = self.config.getfloat('Zielscheibe', 'kamera_kopplung_rotation', fallback=0.0)
         
         #self.dm.write_log(f"SYSTEM: 🔄 Neues Match initialisiert (ID: {self.get_formatted_match_id()})")
         self.dm.write_log("\n" + "="*80)
@@ -184,6 +185,7 @@ class StateManager:
         self.ringwertung_aktiv = self.config.getboolean('Zielscheibe', 'ringwertung_aktiv', fallback=False)
         self.nachkommastellen = self.config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
         self.kamera_kopplung = self.config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
+        self.kamera_kopplung_rotation = self.config.getfloat('Zielscheibe', 'kamera_kopplung_rotation', fallback=0.0)
         if self.state_left:
             self.state_left.refresh_settings_from_config(self.config)
         if self.state_right:
@@ -254,13 +256,20 @@ class StateManager:
         opt = self._get_optics(side)
         true_shot_x, true_shot_y = opt.undistort_mm(cx, cy)
         true_null_x, true_null_y = opt.undistort_mm(nullpunkt[0], nullpunkt[1])
-        return true_shot_x - true_null_x, true_shot_y - true_null_y
+        dx_mm, dy_mm = true_shot_x - true_null_x, true_shot_y - true_null_y
+
+        if side == 'right' and self.kamera_kopplung and self.kamera_kopplung_rotation != 0.0:
+            dx_mm, dy_mm = Helfer.rotate_2d(dx_mm, dy_mm, -self.kamera_kopplung_rotation)
+        return dx_mm, dy_mm
 
     def mm_to_pixel(self, side, x_mm, y_mm):
         """Projiziert reale mm (relativ zum Nullpunkt) live in die Pixel der Ziel-Kamera."""
         nullpunkt = self.nullpunkts.get(side)
         if not nullpunkt:
             return None
+
+        if side == 'right' and self.kamera_kopplung and self.kamera_kopplung_rotation != 0.0:
+            x_mm, y_mm = Helfer.rotate_2d(x_mm, y_mm, self.kamera_kopplung_rotation)
 
         opt = self._get_optics(side)
         true_null_x, true_null_y = opt.undistort_mm(nullpunkt[0], nullpunkt[1])

@@ -56,6 +56,7 @@ class Kalibrator:
                     )
                     return
                 self.coupled_calib_data = pairs
+                self.app.coupled_calib_data = pairs
                 self.app.calib_mode_active = True
                 self.app.calib_points = [p['px'] for p in pairs]
                 self.app.print_log("KALIB", f"✅ {len(pairs)} gekoppelte Trefferpaare geladen -> öffne Werkbank.", show_gui=True)
@@ -256,6 +257,8 @@ class Kalibrator:
 
             soll_x = 0.5 * (mm_a[0] + mm_b[0])
             soll_y = 0.5 * (mm_a[1] + mm_b[1])
+            if target_side == 'right' and d_sm.kamera_kopplung_rotation != 0.0:
+                soll_x, soll_y = Helfer.rotate_2d(soll_x, soll_y, d_sm.kamera_kopplung_rotation)
             px_pt = shot['pos'] if side_a == target_side else shot['synced_pos']
             delta_mm = math.hypot(mm_a[0] - mm_b[0], mm_a[1] - mm_b[1])
 
@@ -294,6 +297,7 @@ class Kalibrator:
     def cancel_calibration(self):
         """Bricht den Assistenten ab."""
         self.coupled_calib_data = None
+        self.app.coupled_calib_data = None
         self.app.calib_mode_active = False
         self.app.calib_points = []
         #self.app.btn_calib_assist.config(bg="#8e44ad", text="📏 Kalibrierung")
@@ -705,8 +709,8 @@ class Kalibrator:
 
             if coupled_data:
                 log_lines.append(f"GEKOPPELTE VALIDIERUNG ({len(coupled_data)} Trefferpaare | Ziel = Mittelwert L/R in mm):")
+                log_lines.append("  Legende im Bild: 🟡 Gelb = Ist-Treffer (diese Kamera) | 🔴 Rot = Soll-Ziel (L/R-Mittelwert)")
                 log_lines.append(f"  {'Nr':>3} | {'Soll (X, Y) mm':<17} | {'Ist (X, Y) mm':<17} | {'dX mm':>6} | {'dY mm':>6} | {'Abw.':>7}")
-                log_lines.append("  " + "-" * 68)
 
                 true_cx, true_cy = Helfer.undistort_point_mm(
                     cx, cy, lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm
@@ -1040,6 +1044,7 @@ class Kalibrator:
 
         def apply_and_close():
             self.coupled_calib_data = None
+            self.app.coupled_calib_data = None
             self.app.calib_points = []
             apply_preview()
             self.app.print_log("SYSTEM", "✅ Kalibrierungswerte aus der Werkbank übernommen!", show_gui=True)
@@ -1047,6 +1052,7 @@ class Kalibrator:
             
         def cancel_and_close():
             self.coupled_calib_data = None
+            self.app.coupled_calib_data = None
             self.app.calib_points = []
             self.app.renderer.update_image_display()
             info_win.destroy()
