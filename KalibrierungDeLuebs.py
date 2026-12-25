@@ -4,6 +4,8 @@ import json
 import math
 import numpy as np
 import os
+import cv2
+from DetectionDeLuebs import TargetDetector
 from StateManagerDeLuebs import StateManager
 from HelperDeLuebs import Helfer
 from LaborContextDeLuebs import DummyDateiManager
@@ -30,10 +32,42 @@ class Kalibrator:
         self.app.show_target_rings_var.set(True)
         self.app.renderer.update_image_display()
         
-        # =========================================================================
-        # ---> Der erweiterte JSON-Import für Klick-Koordinaten & Parameter! <---
-        # =========================================================================
-        load_existing = messagebox.askyesno("Klicks importieren", "Möchtest du eine gespeicherte 20-Punkte-Liste laden, um das manuelle Klicken zu überspringen?")
+        self.coupled_calib_data = None
+        d_config_check = self.app.package_data['config']
+        is_coupled = (
+            d_config_check.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
+            and bool(getattr(self.app, 'orig_files', None))
+        )
+
+        if is_coupled:
+            source_mode = self._ask_calibration_source()
+            if source_mode == "CANCEL":
+                return
+            if source_mode == "COUPLED":
+                side = self.app.active_camera_var.get()
+                self.app.print_log("KALIB", f"🤝 Ermittle gekoppelte Trefferpaare für Kamera {side.upper()}...", show_gui=True)
+                self.app.root.update()
+                pairs = self._collect_coupled_calib_points(side)
+                if len(pairs) < 4:
+                    messagebox.showwarning(
+                        "Zu wenige Trefferpaare",
+                        f"Es wurden nur {len(pairs)} beidseitig erkannte Treffer gefunden.\n"
+                        "Für den gekoppelten Feinabgleich werden mindestens 4 Paare benötigt."
+                    )
+                    return
+                self.coupled_calib_data = pairs
+                self.app.calib_mode_active = True
+                self.app.calib_points = [p['px'] for p in pairs]
+                self.app.print_log("KALIB", f"✅ {len(pairs)} gekoppelte Trefferpaare geladen -> öffne Werkbank.", show_gui=True)
+                self.finish_calibration()
+                return
+            load_existing = (source_mode == "JSON")
+        else:
+            load_existing = messagebox.askyesno(
+                "Klicks importieren",
+                "Möchtest du eine gespeicherte 20-Punkte-Liste laden, um das manuelle Klicken zu überspringen?"
+            )
+            
         if load_existing:
             filepath = filedialog.askopenfilename(title="Kalibrierung laden", filetypes=[("JSON", "*.json")])
             if filepath:
@@ -145,6 +179,94 @@ class Kalibrator:
         self.app.print_log("KALIB", "----------------------------------------------------------------------\n", show_gui=True)
             
         self.update_calibration_instruction()
+
+    def _ask_calibration_source(self):
+        """Zeigt bei aktiver Kamera-Kopplung die 3-Wege-Auswahl (Manuell / JSON / Gekoppelt)."""
+        choice = tk.StringVar(value="CANCEL")
+        dlg = tk.Toplevel(self.app.root)
+        dlg.title("Kalibrierungs-Quelle wählen")
+        dlg.resizable(False, False)
+        dlg.attributes('-topmost', True)
+        dlg.grab_set()
+        dlg.focus_force()
+
+        tk.Label(
+            dlg,
+            text="Kamera-Kopplung ist aktiv.\nWelche Datenbasis möchtest du für die Werkbank nutzen?",
+            font=("Arial", 10, "bold"),
+            justify="center",
+            padx=20, pady=15
+        ).pack()
+
+        def pick(val):
+            choice.set(val)
+            dlg.destroy()
+
+        btn_cfg = {"font": ("Arial", 10, "bold"), "width": 40, "pady": 6}
+        tk.Button(dlg, text="🤝 Gekoppelte Trefferpaare (L ↔ R) aus diesem Match", bg="#27ae60", fg="white",
+                  command=lambda: pick("COUPLED"), **btn_cfg).pack(padx=20, pady=4)
+        tk.Button(dlg, text="📂 Gespeicherte 20-Punkte-JSON laden", bg="#3498db", fg="white",
+                  command=lambda: pick("JSON"), **btn_cfg).pack(padx=20, pady=4)
+        tk.Button(dlg, text="🎯 Manuell klicken (20 Ring-Punkte)", bg="#8e44ad", fg="white",
+                  command=lambda: pick("MANUAL"), **btn_cfg).pack(padx=20, pady=4)
+        tk.Button(dlg, text="Abbrechen", font=("Arial", 9),
+                  command=lambda: pick("CANCEL")).pack(pady=(8, 14))
+
+        self.app.root.wait_window(dlg)
+        return choice.get()
+
+    def _collect_coupled_calib_points(self, target_side):
+        """
+        Spielt das geladene Match stumm durch die Engine und erzeugt für alle
+        beidseitig erkannten Treffer (Staffelstab) gemittelte 2D-Sollkoordinaten in mm.
+        """
+        d_config = self.app.package_data['config']
+        d_dm = DummyDateiManager(self.app)
+        d_sm = StateManager(d_config, d_dm)
+        detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None)
+
+        if hasattr(self.app, 'labor_context') and self.app.labor_context:
+            self.app.labor_context._inject_historical_data(d_sm, self.app.original_match_data)
+
+        for s in ['left', 'right']:
+            state = d_sm.state_left if s == 'left' else d_sm.state_right
+            if not state:
+                continue
+            ref_name = next((f for f in self.app.all_files if f"referenz_{s}" in f), None)
+            if ref_name:
+                detector.set_reference_image(self.app.get_img(ref_name), s)
+            startmask_name = next((f for f in self.app.all_files if f"cumulative_startmask_{s}" in f), None)
+            if startmask_name:
+                state.cumulative_mask = cv2.cvtColor(self.app.get_img(startmask_name), cv2.COLOR_BGR2GRAY)
+
+        for orig_name in self.app.orig_files:
+            s = 'left' if 'left' in orig_name else 'right'
+            detector.detect_new_shot(self.app.get_img(orig_name), s)
+
+        pairs = []
+        for shot in d_sm.shots:
+            if not shot.get('synced_pos'):
+                continue
+            side_a = shot['side']
+            side_b = 'right' if side_a == 'left' else 'left'
+            mm_a = d_sm.pixel_to_mm(side_a, shot['pos'][0], shot['pos'][1])
+            mm_b = d_sm.pixel_to_mm(side_b, shot['synced_pos'][0], shot['synced_pos'][1])
+            if not (mm_a and mm_b):
+                continue
+
+            soll_x = 0.5 * (mm_a[0] + mm_b[0])
+            soll_y = 0.5 * (mm_a[1] + mm_b[1])
+            px_pt = shot['pos'] if side_a == target_side else shot['synced_pos']
+            delta_mm = math.hypot(mm_a[0] - mm_b[0], mm_a[1] - mm_b[1])
+
+            pairs.append({
+                'nr': len(pairs) + 1,
+                'px': (float(px_pt[0]), float(px_pt[1])),
+                'soll_mm': (float(soll_x), float(soll_y)),
+                'delta_mm': float(delta_mm),
+            })
+
+        return pairs
     
     def skip_calibration_point(self, event=None):
         """Überspringt den aktuellen Kalibrierungspunkt (speichert None als Platzhalter)."""
@@ -171,6 +293,7 @@ class Kalibrator:
 
     def cancel_calibration(self):
         """Bricht den Assistenten ab."""
+        self.coupled_calib_data = None
         self.app.calib_mode_active = False
         self.app.calib_points = []
         #self.app.btn_calib_assist.config(bg="#8e44ad", text="📏 Kalibrierung")
@@ -317,66 +440,88 @@ class Kalibrator:
         self.app.clear_context_actions()
         self.app.lbl_image.config(cursor="")
         
-        if len(self.app.calib_points) not in [16, 20]:
+        coupled_data = getattr(self, 'coupled_calib_data', None)
+
+        if not coupled_data and len(self.app.calib_points) not in [16, 20]:
             self.app.print_log("KALIB", "Falsche Anzahl Punkte gesammelt. Abbruch.", show_gui=True)
             return
-            
+
         d_config = self.app.package_data['config']
         targets = self.app.package_data['targets']
         aktive_scheibe = d_config.get('Zielscheibe', 'aktive_scheibe', fallback='Luftpistole_10m')
-        #targets = self.app.dm.load_targets()
-        
+
         if aktive_scheibe not in targets:
             messagebox.showerror("Fehler", f"Scheibe '{aktive_scheibe}' nicht in zielscheiben.json gefunden!")
             return
-            
+
         target_data = targets[aktive_scheibe]
-        
-        try:
-            rings = self._get_calib_rings(target_data)
-            spiegel_mm = rings['anchor_mm']
-            neun_mm = rings['neun_mm']
-            sechs_mm = rings['sechs_mm']
-            aussen_mm = rings['aussen_mm']
-            anchor_short = rings['anchor_short']
-            anchor_offset = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0 if rings['anchor_is_line'] else 0.0
-            halbe_linie = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0
-        except ValueError:
-            messagebox.showerror("Fehler", "Ungültige Millimeter-Werte in der zielscheiben.json!")
-            return
+        side = self.app.active_camera_var.get()
+        ctx = getattr(self.app, 'current_context', None)
 
-        pts = self.app.calib_points
-        valid_pts = [p for p in pts if p is not None]
-        if len(valid_pts) < 4:
-            messagebox.showwarning("Zu wenige Punkte", "Bitte setze mindestens 4 gültige Kalibrierungspunkte!")
-            self.app.calib_points = []
-            self.app.renderer.update_image_display()
-            return
+        if coupled_data:
+            spiegel_mm = neun_mm = sechs_mm = aussen_mm = 0.0
+            anchor_short = ""
+            anchor_offset = halbe_linie = 0.0
+            spiegel_l = spiegel_r = spiegel_o = spiegel_u = None
+            diag1_o = diag1_u = diag2_o = diag2_u = None
+            neun_l = neun_r = neun_o = neun_u = None
+            sechs_l = sechs_r = sechs_o = sechs_u = None
+            aussen_l = aussen_r = aussen_o = aussen_u = None
+            has_sechs = False
 
-        spiegel_l, spiegel_r, spiegel_o, spiegel_u = pts[0], pts[1], pts[2], pts[3]
-        diag1_o, diag1_u, diag2_o, diag2_u = pts[4], pts[5], pts[6], pts[7]
-        neun_l, neun_r, neun_o, neun_u = pts[8], pts[9], pts[10], pts[11]
-        
-        # ---> Dynamische Zuweisung für 16 vs 20 Punkte <---
-        if len(pts) == 20:
-            sechs_l, sechs_r, sechs_o, sechs_u = pts[12], pts[13], pts[14], pts[15]
-            aussen_l, aussen_r, aussen_o, aussen_u = pts[16], pts[17], pts[18], pts[19]
+            meta = (getattr(self.app, 'original_match_data', None) or {}).get('metadata', {})
+            c_meta = meta.get('center_l' if side == 'left' else 'center_r')
+            if c_meta and len(c_meta) == 2:
+                init_cx, init_cy = float(c_meta[0]), float(c_meta[1])
+            elif ctx and ctx.nullpunkt:
+                init_cx, init_cy = float(ctx.nullpunkt[0]), float(ctx.nullpunkt[1])
+            else:
+                init_cx = float(np.mean([p['px'][0] for p in coupled_data]))
+                init_cy = float(np.mean([p['px'][1] for p in coupled_data]))
         else:
-            sechs_l, sechs_r, sechs_o, sechs_u = None, None, None, None
-            aussen_l, aussen_r, aussen_o, aussen_u = pts[12], pts[13], pts[14], pts[15]
+            try:
+                rings = self._get_calib_rings(target_data)
+                spiegel_mm = rings['anchor_mm']
+                neun_mm = rings['neun_mm']
+                sechs_mm = rings['sechs_mm']
+                aussen_mm = rings['aussen_mm']
+                anchor_short = rings['anchor_short']
+                anchor_offset = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0 if rings['anchor_is_line'] else 0.0
+                halbe_linie = float(target_data.get('linienstaerke_mm', 0.2)) / 2.0
+            except ValueError:
+                messagebox.showerror("Fehler", "Ungültige Millimeter-Werte in der zielscheiben.json!")
+                return
 
-        has_sechs = any(p is not None for p in (sechs_l, sechs_r, sechs_o, sechs_u))
+            pts = self.app.calib_points
+            valid_pts = [p for p in pts if p is not None]
+            if len(valid_pts) < 4:
+                messagebox.showwarning("Zu wenige Punkte", "Bitte setze mindestens 4 gültige Kalibrierungspunkte!")
+                self.app.calib_points = []
+                self.app.renderer.update_image_display()
+                return
 
-        # Startzentrum nur aus vollständigen symmetrischen Paaren schätzen (Fallback: alle gültigen Punkte)
-        x_pair_centers = [(p1[0] + p2[0]) / 2.0 for p1, p2 in [
-            (neun_l, neun_r), (spiegel_l, spiegel_r), (sechs_l, sechs_r), (aussen_l, aussen_r)
-        ] if p1 is not None and p2 is not None]
-        y_pair_centers = [(p1[1] + p2[1]) / 2.0 for p1, p2 in [
-            (neun_o, neun_u), (spiegel_o, spiegel_u), (sechs_o, sechs_u), (aussen_o, aussen_u)
-        ] if p1 is not None and p2 is not None]
+            spiegel_l, spiegel_r, spiegel_o, spiegel_u = pts[0], pts[1], pts[2], pts[3]
+            diag1_o, diag1_u, diag2_o, diag2_u = pts[4], pts[5], pts[6], pts[7]
+            neun_l, neun_r, neun_o, neun_u = pts[8], pts[9], pts[10], pts[11]
 
-        init_cx = float(np.mean(x_pair_centers)) if x_pair_centers else float(np.mean([p[0] for p in valid_pts]))
-        init_cy = float(np.mean(y_pair_centers)) if y_pair_centers else float(np.mean([p[1] for p in valid_pts]))
+            if len(pts) == 20:
+                sechs_l, sechs_r, sechs_o, sechs_u = pts[12], pts[13], pts[14], pts[15]
+                aussen_l, aussen_r, aussen_o, aussen_u = pts[16], pts[17], pts[18], pts[19]
+            else:
+                sechs_l, sechs_r, sechs_o, sechs_u = None, None, None, None
+                aussen_l, aussen_r, aussen_o, aussen_u = pts[12], pts[13], pts[14], pts[15]
+
+            has_sechs = any(p is not None for p in (sechs_l, sechs_r, sechs_o, sechs_u))
+
+            x_pair_centers = [(p1[0] + p2[0]) / 2.0 for p1, p2 in [
+                (neun_l, neun_r), (spiegel_l, spiegel_r), (sechs_l, sechs_r), (aussen_l, aussen_r)
+            ] if p1 is not None and p2 is not None]
+            y_pair_centers = [(p1[1] + p2[1]) / 2.0 for p1, p2 in [
+                (neun_o, neun_u), (spiegel_o, spiegel_u), (sechs_o, sechs_u), (aussen_o, aussen_u)
+            ] if p1 is not None and p2 is not None]
+
+            init_cx = float(np.mean(x_pair_centers)) if x_pair_centers else float(np.mean([p[0] for p in valid_pts]))
+            init_cy = float(np.mean(y_pair_centers)) if y_pair_centers else float(np.mean([p[1] for p in valid_pts]))
         
         ## WAHRE physikalische Wertungsgrenzen (Außenkante der Linie = Radius + halbe Linienstärke)
         #r_9 = (neun_mm / 2.0) + halbe_linie
@@ -395,11 +540,11 @@ class Kalibrator:
         #y_data_x = np.array([p_9_x / r_9, p_s_x / r_s, p_a_x / r_a])
         #y_data_y = np.array([p_9_y / r_9, p_s_y / r_s, p_a_y / r_a])
 
-        side = self.app.active_camera_var.get()
+        #side = self.app.active_camera_var.get()
         seite_str = "links" if side == 'left' else "rechts"
         crop_sec = "Crop_Links" if side == 'left' else "Crop_Rechts"
 
-        ctx = getattr(self.app, 'current_context', None)
+        #ctx = getattr(self.app, 'current_context', None)
         frame_shape = None
         if ctx and ctx.ref_img is not None:
             frame_shape = ctx.ref_img.shape[:2]
@@ -531,14 +676,13 @@ class Kalibrator:
             korr_r4 = var_r4.get()
             off_x = var_off_x.get()
             off_y = var_off_y.get()
-            limit_val = var_limit.get() # <--- NEU
-            
+
             # 1. Immer durch die Single Source of Truth schleusen:
             r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe, config_limit_mm=var_limit.get())
             # 2. Falls das UI-Feld vorher noch auf 0.0 stand, direkt mit dem ermittelten Anker-Wert füllen:
             if var_limit.get() <= 0.0:
                 var_limit.set(r_limit_mm)
-            
+
             lens_cx, lens_cy = Helfer.get_optical_center(cam_w, cam_h, cut_l, cut_t, off_x, off_y)
 
             # Echte physikalische Soll-Radien aus der zielscheiben.json (Außenkanten)
@@ -547,110 +691,128 @@ class Kalibrator:
             r_a = aussen_mm / 2.0
             r_6 = sechs_mm / 2.0 if sechs_l is not None else 0.0
 
-            # Das dynamische optische Korsett (5 mm hinter dem Außenring)
-            #r_limit_mm = r_a + 5.0
-            #r_limit_mm = Helfer.get_r_limit(targets, aktive_scheibe)
-
-            # Hilfsfunktion für die Log-Ausgabe
             def lock_str(lock_var):
                 return " 🔒 (Fixiert)" if lock_var.get() else ""
 
             log_lines = []
-            log_lines.append(f"AKTUELLE WERKZEUG-PARAMETER:")
+            log_lines.append("AKTUELLE WERKZEUG-PARAMETER:")
             log_lines.append(f"  Zentrum (X/Y) : {cx:.2f}{lock_str(lock_cx)} / {cy:.2f}{lock_str(lock_cy)}")
             log_lines.append(f"  px_pro_mm (X) : {px_mm_x:.4f}{lock_str(lock_px_x)}")
             log_lines.append(f"  px_pro_mm (Y) : {px_mm_y:.4f}{lock_str(lock_px_y)}")
             log_lines.append(f"  Verzerrung r2 : {avg_korrektur:.4e}{lock_str(lock_korr)}")
             log_lines.append(f"  Verzerrung r4 : {korr_r4:.4e}{lock_str(lock_r4)}")
             log_lines.append(f"  Linsen-Offset : X:{off_x}{lock_str(lock_off_x)} / Y:{off_y}{lock_str(lock_off_y)}\n")
-            
-            log_lines.append("BEST-FIT VALIDIERUNG (Theorie vs. Klick):")
-            log_lines.append("(Minus = Klick war näher am Zentrum als berechnet)")
 
-            err_sum_9 = None
-            err_sum_6 = None
-            err_sum_a = None
-            spiegel_errs = []
+            if coupled_data:
+                log_lines.append(f"GEKOPPELTE VALIDIERUNG ({len(coupled_data)} Trefferpaare | Ziel = Mittelwert L/R in mm):")
+                log_lines.append(f"  {'Nr':>3} | {'Soll (X, Y) mm':<17} | {'Ist (X, Y) mm':<17} | {'dX mm':>6} | {'dY mm':>6} | {'Abw.':>7}")
+                log_lines.append("  " + "-" * 68)
 
-            # Validierung: Rechnet komplett in der WAHREN PHYSIKALISCHEN EBENE (mm)
-            def validate_target_point(pt, r_soll, index):
-                true_cx, true_cy = Helfer.undistort_point_mm(cx, cy, lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm)
-                true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm)
+                true_cx, true_cy = Helfer.undistort_point_mm(
+                    cx, cy, lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm
+                )
+                errs_mm = []
+                for item in coupled_data:
+                    px_pt = item['px']
+                    soll_x, soll_y = item['soll_mm']
+                    tk_x, tk_y = Helfer.undistort_point_mm(
+                        px_pt[0], px_pt[1], lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm
+                    )
+                    ist_x, ist_y = tk_x - true_cx, tk_y - true_cy
+                    dx_m, dy_m = ist_x - soll_x, ist_y - soll_y
+                    err_m = math.hypot(dx_m, dy_m)
+                    errs_mm.append(err_m)
+                    soll_s = f"{soll_x:+6.2f}, {soll_y:+6.2f}"
+                    ist_s = f"{ist_x:+6.2f}, {ist_y:+6.2f}"
+                    log_lines.append(f"  #{item['nr']:>2d} | {soll_s:<17} | {ist_s:<17} | {dx_m:+6.2f} | {dy_m:+6.2f} | {err_m:5.2f}mm")
 
-                dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
-                
-                offset_mm = anchor_offset if index < 8 else halbe_linie
-                dist_red_mm = dist_klick_mm + offset_mm
+                log_lines.append("\n" + "=" * 50)
+                log_lines.append(f"Ø 2D-ABWEICHUNG ZUM L/R-MITTELWERT : {np.mean(errs_mm):.2f} mm")
+                log_lines.append(f"MAX. 2D-ABWEICHUNG                 : {np.max(errs_mm):.2f} mm")
+            else:
+                log_lines.append("BEST-FIT VALIDIERUNG (Theorie vs. Klick):")
+                log_lines.append("(Minus = Klick war näher am Zentrum als berechnet)")
 
-                err_mm = dist_red_mm - r_soll
-                err_px = err_mm * ((px_mm_x + px_mm_y) / 2.0)
+                err_sum_9 = None
+                err_sum_6 = None
+                err_sum_a = None
+                spiegel_errs = []
 
-                # ---> DIAGNOSE-PRINT: Wahrer Linsen-Abstand des Klicks vs. r_limit <---
-                r_lens_klick = math.hypot(true_klick_x, true_klick_y)
-                print(f"📐 [LOG-CHECK #{index:02d}] r_soll={r_soll:.2f}mm | dist_red={dist_red_mm:.2f}mm | "
-                      f"err={err_mm:+.2f}mm ({err_px:+.1f}px) | Abstand_zur_Linse={r_lens_klick:.2f}mm (Limit={r_limit_mm}mm)")
+                def validate_target_point(pt, r_soll, index):
+                    true_cx, true_cy = Helfer.undistort_point_mm(cx, cy, lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm)
+                    true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], lens_cx, lens_cy, px_mm_x, px_mm_y, avg_korrektur, korr_r4, r_limit_mm)
 
-                return err_px, err_mm
+                    dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
+                    offset_mm = anchor_offset if index < 8 else halbe_linie
+                    dist_red_mm = dist_klick_mm + offset_mm
 
-            def add_validation(section_name, mm_real, r_soll_val, labels, points, start_index):
-                nonlocal err_sum_9, err_sum_6, err_sum_a, log_lines
-                log_lines.append(f"\n▶ {section_name} ({mm_real} mm):")
-                valid_errs = []
-                for idx, (lbl, pt) in enumerate(zip(labels, points)):
-                    if pt is None:
-                        log_lines.append(f"  {lbl:<12} -> ⏭️ übersprungen")
-                        continue
-                    actual_index = start_index + idx
-                    err_px, err_mm = validate_target_point(pt, r_soll_val, actual_index)
-                    valid_errs.append(abs(err_mm))
-                    log_lines.append(f"  {lbl:<12} -> Abweichung: {err_px:>+5.1f} px  |  {err_mm:>+6.2f} mm")
-                
-                if start_index in (0, 4):
-                    spiegel_errs.extend(valid_errs)
-                elif valid_errs:
-                    avg = sum(valid_errs) / len(valid_errs)
-                    if section_name == "9er-Ring": err_sum_9 = avg
-                    elif section_name == "6er-Ring": err_sum_6 = avg
-                    elif section_name == "Außenring": err_sum_a = avg
+                    err_mm = dist_red_mm - r_soll
+                    err_px = err_mm * ((px_mm_x + px_mm_y) / 2.0)
 
-            add_validation("9er-Ring", neun_mm, r_9, ["Links", "Rechts", "Oben", "Unten"], [neun_l, neun_r, neun_o, neun_u], 8)
-            add_validation(f"{anchor_short} (Achsen)", spiegel_mm, r_s, ["Links", "Rechts", "Oben", "Unten"], [spiegel_l, spiegel_r, spiegel_o, spiegel_u], 0)
-            add_validation(f"{anchor_short} (Diag)", spiegel_mm, r_s, ["Links-Oben", "Rechts-Unten", "Rechts-Oben", "Links-Unten"], [diag1_o, diag1_u, diag2_o, diag2_u], 4)
-            err_sum_s = (sum(spiegel_errs) / len(spiegel_errs)) if spiegel_errs else None
-            
-            if has_sechs:
-                add_validation("6er-Ring", sechs_mm, r_6, ["Links", "Rechts", "Oben", "Unten"], [sechs_l, sechs_r, sechs_o, sechs_u], 12)
-                
-            add_validation("Außenring", aussen_mm, r_a, ["Links", "Rechts", "Oben", "Unten"], [aussen_l, aussen_r, aussen_o, aussen_u], 16)
+                    r_lens_klick = math.hypot(true_klick_x, true_klick_y)
+                    print(f"📐 [LOG-CHECK #{index:02d}] r_soll={r_soll:.2f}mm | dist_red={dist_red_mm:.2f}mm | "
+                          f"err={err_mm:+.2f}mm ({err_px:+.1f}px) | Abstand_zur_Linse={r_lens_klick:.2f}mm (Limit={r_limit_mm}mm)")
 
-            def fmt_err(val):
-                return f"± {val:.2f} mm" if val is not None else "— (übersprungen)"
+                    return err_px, err_mm
 
-            log_lines.append("\n" + "="*50)
-            log_lines.append("Ø ABSOLUTE FEHLERABWEICHUNG:")
-            log_lines.append(f"  9er-Ring  : {fmt_err(err_sum_9)}")
-            log_lines.append(f"  {anchor_short:<10}: {fmt_err(err_sum_s)}")
-            if has_sechs:
-                log_lines.append(f"  6er-Ring  : {fmt_err(err_sum_6)}")
-            log_lines.append(f"  Außenring : {fmt_err(err_sum_a)}")
-            
+                def add_validation(section_name, mm_real, r_soll_val, labels, points, start_index):
+                    nonlocal err_sum_9, err_sum_6, err_sum_a, log_lines
+                    log_lines.append(f"\n▶ {section_name} ({mm_real} mm):")
+                    valid_errs = []
+                    for idx, (lbl, pt) in enumerate(zip(labels, points)):
+                        if pt is None:
+                            log_lines.append(f"  {lbl:<12} -> ⏭️ übersprungen")
+                            continue
+                        actual_index = start_index + idx
+                        err_px, err_mm = validate_target_point(pt, r_soll_val, actual_index)
+                        valid_errs.append(abs(err_mm))
+                        log_lines.append(f"  {lbl:<12} -> Abweichung: {err_px:>+5.1f} px  |  {err_mm:>+6.2f} mm")
+
+                    if start_index in (0, 4):
+                        spiegel_errs.extend(valid_errs)
+                    elif valid_errs:
+                        avg = sum(valid_errs) / len(valid_errs)
+                        if section_name == "9er-Ring": err_sum_9 = avg
+                        elif section_name == "6er-Ring": err_sum_6 = avg
+                        elif section_name == "Außenring": err_sum_a = avg
+
+                add_validation("9er-Ring", neun_mm, r_9, ["Links", "Rechts", "Oben", "Unten"], [neun_l, neun_r, neun_o, neun_u], 8)
+                add_validation(f"{anchor_short} (Achsen)", spiegel_mm, r_s, ["Links", "Rechts", "Oben", "Unten"], [spiegel_l, spiegel_r, spiegel_o, spiegel_u], 0)
+                add_validation(f"{anchor_short} (Diag)", spiegel_mm, r_s, ["Links-Oben", "Rechts-Unten", "Rechts-Oben", "Links-Unten"], [diag1_o, diag1_u, diag2_o, diag2_u], 4)
+                err_sum_s = (sum(spiegel_errs) / len(spiegel_errs)) if spiegel_errs else None
+
+                if has_sechs:
+                    add_validation("6er-Ring", sechs_mm, r_6, ["Links", "Rechts", "Oben", "Unten"], [sechs_l, sechs_r, sechs_o, sechs_u], 12)
+
+                add_validation("Außenring", aussen_mm, r_a, ["Links", "Rechts", "Oben", "Unten"], [aussen_l, aussen_r, aussen_o, aussen_u], 16)
+
+                def fmt_err(val):
+                    return f"± {val:.2f} mm" if val is not None else "— (übersprungen)"
+
+                log_lines.append("\n" + "=" * 50)
+                log_lines.append("Ø ABSOLUTE FEHLERABWEICHUNG:")
+                log_lines.append(f"  9er-Ring  : {fmt_err(err_sum_9)}")
+                log_lines.append(f"  {anchor_short:<10}: {fmt_err(err_sum_s)}")
+                if has_sechs:
+                    log_lines.append(f"  6er-Ring  : {fmt_err(err_sum_6)}")
+                log_lines.append(f"  Außenring : {fmt_err(err_sum_a)}")
+
             txt_log.config(state=tk.NORMAL)
             txt_log.delete(1.0, tk.END)
             txt_log.insert(tk.END, "\n".join(log_lines))
             txt_log.config(state=tk.DISABLED)
-            
+
             final_values['cx'] = cx
             final_values['cy'] = cy
             final_values['px_x'] = px_mm_x
             final_values['px_y'] = px_mm_y
             final_values['korr'] = avg_korrektur
             final_values['r4'] = korr_r4
-            #final_values['limit'] = limit_val     # <--- DIESE ZEILE HINZUFÜGEN!
-            final_values['limit'] = r_limit_mm  # <--- HIER MUSS r_limit_mm STEHEN (nicht limit_val)!
+            final_values['limit'] = r_limit_mm
             final_values['off_x'] = off_x
             final_values['off_y'] = off_y
             final_values['log'] = log_lines
-            
+
             info_win.lift()
             info_win.focus_force()
 
@@ -716,16 +878,27 @@ class Kalibrator:
                 true_cx, true_cy = Helfer.undistort_point_mm(c_x, c_y, l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm)
                 
                 total_loss = 0.0
-                for pt, r_target, index in calib_targets:
-                    true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm)
-                    dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
-                    
-                    offset_mm = anchor_offset if index < 8 else halbe_linie
-                    dist_red_mm = dist_klick_mm + offset_mm
-                    
-                    err_mm = dist_red_mm - r_target
-                    weight = 4.0 if 8 <= index <= 11 else (1.2 if 0 <= index <= 3 else (0.8 if 4 <= index <= 7 else 2.0))
-                    total_loss += weight * (err_mm ** 2)
+                if coupled_data:
+                    for item in coupled_data:
+                        px_pt = item['px']
+                        soll_x, soll_y = item['soll_mm']
+                        tk_x, tk_y = Helfer.undistort_point_mm(
+                            px_pt[0], px_pt[1], l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm
+                        )
+                        dx_m = (tk_x - true_cx) - soll_x
+                        dy_m = (tk_y - true_cy) - soll_y
+                        total_loss += (dx_m ** 2 + dy_m ** 2)
+                else:
+                    for pt, r_target, index in calib_targets:
+                        true_klick_x, true_klick_y = Helfer.undistort_point_mm(pt[0], pt[1], l_cx, l_cy, p_x, p_y, k2, k4, r_limit_mm)
+                        dist_klick_mm = math.hypot(true_klick_x - true_cx, true_klick_y - true_cy)
+
+                        offset_mm = anchor_offset if index < 8 else halbe_linie
+                        dist_red_mm = dist_klick_mm + offset_mm
+
+                        err_mm = dist_red_mm - r_target
+                        weight = 4.0 if 8 <= index <= 11 else (1.2 if 0 <= index <= 3 else (0.8 if 4 <= index <= 7 else 2.0))
+                        total_loss += weight * (err_mm ** 2)
                 
                 total_loss += 0.0000005 * (ox**2 + oy**2)
                 return total_loss
@@ -866,12 +1039,14 @@ class Kalibrator:
             info_win.focus_force()
 
         def apply_and_close():
+            self.coupled_calib_data = None
             self.app.calib_points = []
             apply_preview()
             self.app.print_log("SYSTEM", "✅ Kalibrierungswerte aus der Werkbank übernommen!", show_gui=True)
             info_win.destroy()
             
         def cancel_and_close():
+            self.coupled_calib_data = None
             self.app.calib_points = []
             self.app.renderer.update_image_display()
             info_win.destroy()
@@ -884,6 +1059,14 @@ class Kalibrator:
             tk.messagebox.showinfo("Kopiert", "Das aktuelle Protokoll wurde in die Zwischenablage kopiert!", parent=info_win)
             
         def export_points():
+            if coupled_data:
+                messagebox.showinfo(
+                    "Hinweis",
+                    "Der JSON-Export ist für die 20-Punkte-Ringliste gedacht.\n"
+                    "Die gekoppelten Trefferpaare werden immer frisch aus dem Match-ZIP berechnet.",
+                    parent=info_win
+                )
+                return
             match_name = "MATCH_Unbekannt"
             if getattr(self.app, 'current_zip_path', None):
                 match_name = os.path.basename(self.app.current_zip_path).replace('.zip', '')

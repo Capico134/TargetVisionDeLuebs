@@ -711,6 +711,66 @@ class LaborContext:
         build_side_comparison('left', 'l')
         build_side_comparison('right', 'r')
         
+        # =========================================================================
+        # ---> KAMERA-KOPPLUNG: ROTATION & NULLPUNKT-ABGLEICH (L vs. R) <---
+        # =========================================================================
+        if d_config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False):
+            pairs_l, pairs_r = [], []
+            for s in d_sm.shots:
+                if not s.get('synced_pos'):
+                    continue
+                side_a = s['side']
+                side_b = 'right' if side_a == 'left' else 'left'
+                mm_a = d_sm.pixel_to_mm(side_a, s['pos'][0], s['pos'][1])
+                mm_b = d_sm.pixel_to_mm(side_b, s['synced_pos'][0], s['synced_pos'][1])
+                if mm_a and mm_b:
+                    if side_a == 'left':
+                        pairs_l.append(mm_a)
+                        pairs_r.append(mm_b)
+                    else:
+                        pairs_l.append(mm_b)
+                        pairs_r.append(mm_a)
+
+            txt.insert(tk.END, "\n" + "=" * 85 + "\n")
+            txt.insert(tk.END, f"📐 KAMERA-KOPPLUNG DIAGNOSE (L vs. R)  |  Basis: {len(pairs_l)} Trefferpaare\n")
+            txt.insert(tk.END, "-" * 85 + "\n")
+
+            if len(pairs_l) < 3:
+                txt.insert(tk.END, "ℹ️ Mindestens 3 beidseitig erkannte Treffer für eine stabile Winkelberechnung nötig.\n")
+            else:
+                pts_l = np.array(pairs_l, dtype=np.float64)
+                pts_r = np.array(pairs_r, dtype=np.float64)
+
+                # 1. Roher Fehler (so wie das System aktuell projiziert)
+                raw_errs = np.linalg.norm(pts_r - pts_l, axis=1)
+
+                # 2. Systematischer Nullpunkt-Versatz (Schwerpunkt-Differenz in mm)
+                mean_l = np.mean(pts_l, axis=0)
+                mean_r = np.mean(pts_r, axis=0)
+                offset_mm = mean_r - mean_l
+
+                # 3. Exakte 2D-Rotation (Kabsch/Procrustes) der zentrierten Punktwolken
+                c_l = pts_l - mean_l
+                c_r = pts_r - mean_r
+                dot_sum = float(np.sum(c_l[:, 0] * c_r[:, 0] + c_l[:, 1] * c_r[:, 1]))
+                cross_sum = float(np.sum(c_l[:, 0] * c_r[:, 1] - c_l[:, 1] * c_r[:, 0]))
+                angle_rad = np.arctan2(cross_sum, dot_sum)
+                angle_deg = float(np.degrees(angle_rad))
+
+                # 4. Restfehler NACH rechnerischem Ausgleich von Rotation + Versatz
+                cos_a, sin_a = np.cos(angle_rad), np.sin(angle_rad)
+                rot_l = np.column_stack([
+                    c_l[:, 0] * cos_a - c_l[:, 1] * sin_a,
+                    c_l[:, 0] * sin_a + c_l[:, 1] * cos_a,
+                ])
+                res_errs = np.linalg.norm(c_r - rot_l, axis=1)
+
+                richtung = "im Uhrzeigersinn" if angle_deg > 0 else "gegen den Uhrzeigersinn"
+                txt.insert(tk.END, f"  Relative Verdrehung (R ggü. L) : {angle_deg:+.2f}° (RECHTS hängt {abs(angle_deg):.2f}° {richtung})\n")
+                txt.insert(tk.END, f"  System. Nullpunkt-Versatz (R-L): X {offset_mm[0]:+.2f} mm | Y {offset_mm[1]:+.2f} mm\n")
+                txt.insert(tk.END, f"  Ø Abweichung AKTUELL           : {np.mean(raw_errs):.2f} mm (Max: {np.max(raw_errs):.2f} mm)\n")
+                txt.insert(tk.END, f"  Ø Restfehler ohne Drehung/Offs.: {np.mean(res_errs):.2f} mm (Max: {np.max(res_errs):.2f} mm)\n")
+        
         txt.config(state=tk.DISABLED)
 
     def export_test_case(self, app):

@@ -472,10 +472,26 @@ class TargetDetector:
     # =========================================================================
     def align_frame_by_shots(self, reference_bgr, current_normalized, side):
         """Zweistufige Image Registration: 1. Grob über Zielscheibe, 2. Fein über Schusslöcher"""
-        # Wir nutzen aktuelle Schüsse UND historische Schüsse als Ankerpunkte!
-        prev_shots = self.sm.get_shots_for_side(side)
+        # 1. Eigene & historische Schüsse dieser Seite als Ankerpunkte
+        prev_shots = list(self.sm.get_shots_for_side(side))
         if hasattr(self.sm, 'get_historical_shots_for_side'):
             prev_shots.extend(self.sm.get_historical_shots_for_side(side))
+
+        # 2. Übernommene Staffelstab-Treffer der Gegenseite (mit CV-Score-Qualitätsfilter)
+        synced_anchors = 0
+        if getattr(self.sm, 'kamera_kopplung', False):
+            min_synced_cv = 100.0
+            for s in getattr(self.sm, 'shots', []):
+                if s.get('side') == side:
+                    continue
+                synced_pos = s.get('synced_pos')
+                if synced_pos and s.get('synced_cv_score', 0.0) >= min_synced_cv:
+                    prev_shots.append({
+                        'pos': synced_pos,
+                        'cal_radius': s.get('synced_cal_radius'),
+                    })
+                    synced_anchors += 1
+
         h, w = current_normalized.shape[:2]
 
         # =========================================================================
@@ -679,10 +695,11 @@ class TargetDetector:
         total_dx = coarse_dx + best_dx
         total_dy = coarse_dy + best_dy
 
+        anker_info = f"{len(prev_shots)} Anker" + (f", davon {synced_anchors} Staffelstab" if synced_anchors else "")
         if total_dx != 0 or total_dy != 0:
-            self.log(side, f"⚙️ Verschiebungskorrektur ({len(prev_shots)} Anker): Grob X:{coarse_dx:+d} Y:{coarse_dy:+d} | Fein X:{best_dx:+d} Y:{best_dy:+d} (Deckung: {cov_zero:.1f}% -> {cov_best:.1f}%).")
+            self.log(side, f"⚙️ Verschiebungskorrektur ({anker_info}): Grob X:{coarse_dx:+d} Y:{coarse_dy:+d} | Fein X:{best_dx:+d} Y:{best_dy:+d} (Deckung: {cov_zero:.1f}% -> {cov_best:.1f}%).")
         else:
-            self.log(side, f"🛡️ Verschiebungskorrektur ({len(prev_shots)} Anker): X:+0px, Y:+0px ist optimal (Deckung: {cov_zero:.1f}%).")
+            self.log(side, f"🛡️ Verschiebungskorrektur ({anker_info}): X:+0px, Y:+0px ist optimal (Deckung: {cov_zero:.1f}%).")
 
         # Optionaler Ebenen-Export
         ref_00 = self.first_hit_frame.get(side)
@@ -1092,7 +1109,7 @@ class TargetDetector:
         avg_lens_scale = max(0.5, min(1.5, 0.5 * (scale_radial + scale_tangential)))
         return base_r_px * avg_lens_scale
 
-    def _match_coupled_shot(self, side, cx, cy, caliber_radius, fang_faktor=1.0):
+    def _match_coupled_shot(self, side, cx, cy, caliber_radius, fang_faktor=1.0, cv_score=0.0):
         """
         ELA-Staffelstab (nur bei kamera_kopplung = yes):
         Prüft, ob (cx, cy) einem noch nicht synchronisierten Treffer der Gegenseite entspricht.
@@ -1121,6 +1138,9 @@ class TargetDetector:
 
         # Score-Lock: Treffer wird NICHT neu gewertet, nur als "auf Gegenseite gesehen" abgehakt
         best_shot['synced_other_side'] = True
+        best_shot['synced_pos'] = (float(cx), float(cy))
+        best_shot['synced_cv_score'] = float(cv_score)
+        best_shot['synced_cal_radius'] = float(caliber_radius)
 
         # Kostenlose Kalibrier-Diagnose fürs Log (Δ mm zwischen Kamera L und R)
         mm_here = self.sm.pixel_to_mm(side, cx, cy)
@@ -1757,7 +1777,11 @@ class TargetDetector:
                 
                 # 1b. Staffelstab-Check (NUR bei kamera_kopplung = yes)
                 if is_new and getattr(self.sm, 'kamera_kopplung', False):
-                    if self._match_coupled_shot(side, cx, cy, current_caliber_radius, fang_faktor=self.kamera_kopplung_toleranz):
+                    if self._match_coupled_shot(
+                        side, cx, cy, current_caliber_radius,
+                        fang_faktor=self.kamera_kopplung_toleranz,
+                        cv_score=final_shot_score
+                    ):
                         is_new = False
                         update_mask_only = True
                     
