@@ -100,9 +100,34 @@ class LaborRenderer:
                     green_overlay[:,:,1] = 255 
                     panel_render_img[bool_abriss] = green_overlay[bool_abriss]
                     
-            elif mode == 5:
-                # ---> SEIDEN-MUSTER: Das echte, unverschobene Originalbild auspacken! <---
-                panel_render_img = ctx.orig_img.copy()
+            elif mode in (5, 6, 7):
+                def apply_ctx_shift(img):
+                    dx, dy = getattr(ctx, 'shift_vector', (0, 0))
+                    if dx != 0 or dy != 0:
+                        M = np.float32([[1, 0, float(dx)], [0, 1, float(dy)]])
+                        return cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
+                    return img.copy()
+
+                if mode == 5:
+                    # Scharfes Rohbild auf das ausgerichtete Koordinatensystem geschoben
+                    panel_render_img = apply_ctx_shift(ctx.orig_img)
+                elif mode == 6:
+                    # Echtes, unverschobenes Originalbild (Shift-Diagnose)
+                    panel_render_img = ctx.orig_img.copy()
+                else:
+                    # Ansicht 7: Engine-Brille (Blur -> 3-Kanal-Abgleich zur Referenz -> Shift)
+                    k = self.app.blur_kernel_size_var.get() if hasattr(self.app, 'blur_kernel_size_var') else 0
+                    use_blur = (k > 0 and k % 2 == 1)
+                    live_prep = cv2.GaussianBlur(ctx.orig_img, (k, k), 0) if use_blur else ctx.orig_img.copy()
+
+                    if ctx.ref_img is not None:
+                        ref_bgr = to_bgr(ctx.ref_img)
+                        ref_prep = cv2.GaussianBlur(ref_bgr, (k, k), 0) if use_blur else ref_bgr
+                        diff = np.array(cv2.mean(ref_prep)[:3]) - np.array(cv2.mean(live_prep)[:3])
+                        live_prep = np.clip(live_prep.astype(np.float32) + diff, 0, 255).astype(np.uint8)
+
+                    panel_render_img = apply_ctx_shift(live_prep)
+                    
             else: 
                 ref = to_bgr(ctx.ref_img)
                 composite = cv2.addWeighted(ref, 0.65, diff_bgr, 0.65, 0)

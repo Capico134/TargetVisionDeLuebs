@@ -484,7 +484,17 @@ class LaborUIBuilder:
         tk.Radiobutton(view_frame, text="2) Diff-Gesamt", variable=self.app.view_mode_var, value=2, command=self.app.renderer.update_image_display).pack(anchor=tk.W)
         tk.Radiobutton(view_frame, text="3) Überlagerung", variable=self.app.view_mode_var, value=3, command=self.app.renderer.update_image_display).pack(anchor=tk.W)
         tk.Radiobutton(view_frame, text="4) Raw-Diff", variable=self.app.view_mode_var, value=4, command=self.app.renderer.update_image_display).pack(anchor=tk.W)
-        tk.Radiobutton(view_frame, text="5) Rohes Bild", variable=self.app.view_mode_var, value=5, command=self.app.renderer.update_image_display).pack(anchor=tk.W)
+        rb_view5 = tk.Radiobutton(view_frame, text="5) Rohes Bild (ausgerichtet)", variable=self.app.view_mode_var, value=5, command=self.app.renderer.update_image_display)
+        rb_view5.pack(anchor=tk.W)
+        ToolTip(rb_view5, "Scharfes Originalbild, exakt um den Shift-Vektor ausgerichtet (deckungsgleich mit Ringen & Treffern).")
+
+        rb_view6 = tk.Radiobutton(view_frame, text="6) Original (unverschoben)", variable=self.app.view_mode_var, value=6, command=self.app.renderer.update_image_display)
+        rb_view6.pack(anchor=tk.W)
+        ToolTip(rb_view6, "Unverschobenes Originalbild zur Shift-Diagnose (unterscheidet sich von Ansicht 5 nur bei aktiver Verschiebungskorrektur).")
+
+        rb_view7 = tk.Radiobutton(view_frame, text="7) Engine-Brille (Blur+Norm)", variable=self.app.view_mode_var, value=7, command=self.app.renderer.update_image_display)
+        rb_view7.pack(anchor=tk.W)
+        ToolTip(rb_view7, "Zeigt exakt das vorverarbeitete Bild, das die Engine sieht: Gauß-Blur + 3-Kanal-Abgleich + Shift.")
         
         # ---> NEU: Checkboxen direkt in den Sichtbereich hochgezogen! <---
         tk.Frame(view_frame, height=2, bd=1, relief=tk.SUNKEN).pack(fill=tk.X, pady=10)
