@@ -1761,19 +1761,30 @@ class TargetDetector:
                 # Doppelzählungs-Schutz (Getrennt nach Historie und aktueller Frame-Schleife)
                 is_new = True
                 
-                # 1. Prüfung gegen Historie (alte Treffer aus vorherigen Frames) -> Sehr streng (0.15)
+                # 1. Prüfung gegen Historie (alte Treffer aus vorherigen Frames)
                 clipping_factor_history = self.clipping_factor_history
+                max_hist_dist = current_caliber_radius * clipping_factor_history
                 all_known_shots = self.sm.shots + getattr(self.sm, 'historical_shots', [])
                 for shot in all_known_shots:
+                    known_positions = []
                     if shot['side'] == side:
-                        dist = np.hypot(shot['pos'][0] - cx, shot['pos'][1] - cy)
-                        if dist < current_caliber_radius * clipping_factor_history:
+                        known_positions.append(shot['pos'])
+                    elif shot.get('synced_other_side', False):
+                        if shot.get('synced_pos'):
+                            known_positions.append(shot['synced_pos'])
+                        proj = self.sm.project_point(shot['side'], shot['pos'][0], shot['pos'][1], side)
+                        if proj is not None:
+                            known_positions.append(proj)
+
+                    for kx, ky in known_positions:
+                        dist = np.hypot(kx - cx, ky - cy)
+                        if dist < max_hist_dist:
                             is_new = False
                             self.log(side, f"⚠️ Treffer ignoriert (Fläche {area:.1f}px): Zu nah ({dist:.1f}px) an bekanntem alten Schuss!")
-                            
-                            # ---> NEU: Maske trotzdem updaten, damit der Riss im nächsten Frame ignoriert wird! <---
-                            update_mask_only = True 
+                            update_mask_only = True
                             break
+                    if not is_new:
+                        break
                 
                 # 1b. Staffelstab-Check (NUR bei kamera_kopplung = yes)
                 if is_new and getattr(self.sm, 'kamera_kopplung', False):

@@ -1002,10 +1002,22 @@ class LaborApp:
                 if s.get('labor_frame_num') == self.current_index:
                     lines.append(f"🎯 #{i+1}: {s['score']:.{decimals}f}")
                     
-            if lines:
-                self.lbl_current_scores.config(text="\n".join(lines), fg="#27ae60")
+            #if lines:
+            #    self.lbl_current_scores.config(text="\n".join(lines), fg="#27ae60")
+            #else:
+            #    self.lbl_current_scores.config(text="- keine -", fg="gray")
+            
+            # ---> NEU: Ringwertung in die GUI schreiben (MIT SCHUSS-NUMMER) <---
+            score_lines = []
+            for shot_nr, shot in enumerate(self.current_context.shots, start=1):
+                if shot.get('side') == side and shot.get('labor_frame_num') == self.current_index:
+                    score_lines.append(f"🎯 #{shot_nr}: {shot.get('score', 0.0):.{decimals}f}")
+
+            if score_lines:
+                self.lbl_current_scores.config(text="\n".join(score_lines), fg="#27ae60")
             else:
                 self.lbl_current_scores.config(text="- keine -", fg="gray")
+            #self.lbl_current_scores.config(text="\n".join(score_lines) if score_lines else "- keine -")
 
             self.renderer.update_image_display()
             

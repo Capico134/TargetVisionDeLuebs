@@ -10,113 +10,154 @@ ERSTE_SCHRITTE_TEXT = """Willkommen bei TargetVision DeLübs! 🎯
 Dieses System erkennt Schüsse auf eine Zielscheibe vollautomatisch. Damit du direkt loslegen kannst, führt dich diese Anleitung durch die wichtigsten Schritte.
 
 1. Wo finde ich die Einstellungen?
-Im Hauptfenster (Live-System) findest du oben rechts den Button "Labor & Einstellungen". Klicke darauf. Im neuen Fenster klickst du dann unten rechts auf "⚙️ Alle Erweiterten Einstellungen". Hier kannst du das komplette System konfigurieren!
+Im Hauptfenster (Live-System) findest du oben rechts den Button "Labor & Einstellungen". Im Labor-Fenster liegen die wichtigsten Live-Regler direkt in der rechten Seitenleiste. Für alle tiefgreifenden System-Parameter klickst du oben auf "Erweiterte Einstellungen" (oder über "⚙️ Werkzeuge → ⚙️ Erweiterte Einstellungen").
 
-2. Kameras einrichten (Index, Stream, Fenster-Abgriff & Crop)
-Als Erstes müssen die Kameras das richtige Bild liefern.
-- Kamera-Quelle: Unter "Kameras" trägst du bei "cam_left_index" (bzw. right) deine Quelle ein. Neben normalen USB-Kameras (0, 1, 2...), MP4-Testvideos und RTSP-Links kannst du mit "WIN32:Fenstername" (auch verdeckt im Hintergrund!) oder "WINDOW:Fenstername" (sichtbar auf dem Monitor) jedes beliebige fremde Kamera-Programm (wie z.B. "Video Server E") live anzapfen! Ein Neustart des Programms ist danach erforderlich.
-- Bildausschnitt (Crop): Unter "Crop_Links" bzw. "Crop_Rechts" kannst du Ränder abschneiden. Schneide das Bild so zu, dass wirklich nur die Zielscheibe und die leere Wand dahinter zu sehen sind. Kabel, Tische oder Personen verwirren das System.
+2. Kameras einrichten (Quelle, Filter & Crop)
+Als Erstes müssen die Kameras das richtige Bild liefern:
+- Kamera-Quelle: Unter "Kameras" trägst du bei "cam_left_index" (bzw. "cam_right_index") deine Quelle ein. Unterstützt werden USB-Kameras (0, 1, 2...), lokale MP4-Testvideos, Netzwerk-Streams (RTSP & HTTP-MJPEG) sowie fremde Kamera-Programme via "WIN32:Fenstername" (auch verdeckt im Hintergrund!) oder "WINDOW:Fenstername" (sichtbar auf dem Monitor).
+- Optionale Quellen-Zusätze: Direkt am Ende der Quelle lassen sich in beliebiger Reihenfolge Zusatz-Filter anhängen – etwa "@1440,1080" (Seitenverhältnis entzerren), "|84,46,16,16" (Fensterrahmen/Balken wegschneiden) und bei WINDOW/WIN32 zusätzlich ">1920,50" (Fenster beim Start automatisch auf einen Zweitmonitor/HDMI-Dummy verschieben). Ein Neustart ist danach erforderlich.
+- Bildausschnitt (Crop): Unter "Crop_Links" bzw. "Crop_Rechts" schneidest du das Bild so zu, dass nur die Zielscheibe und die leere Wand dahinter zu sehen sind. Kabel, Tische oder Personen im Bild verwirren die Erkennung.
 
 3. Starre Scheibe vs. Laufende Scheibe
-Damit das System weiß, WANN es auswerten soll, gibt es unter "Erkennung" den extrem wichtigen Parameter "ausloeser_durch_erschuetterung":
-- Häkchen aus (Standard): Für starre Ziele, Webcams oder Lasertraining. Das System scannt dauerhaft.
-- Häkchen an: Für Seilzuganlagen / Laufende Scheiben. Das System ruht, bis sich die Scheibe bewegt, und wertet erst aus, wenn sie wieder absolut stillsteht. Das spart massiv PC-Leistung!
+Damit das System weiß, WANN es auswerten soll, gibt es unter "Erkennung" den wichtigen Parameter "ausloeser_durch_erschuetterung":
+- Häkchen aus (no): Für starre Ziele, Webcams oder Lasertraining. Das System scannt dauerhaft.
+- Häkchen an (yes): Für Seilzuganlagen / Laufende Scheiben. Das System ruht, bis sich die Scheibe bewegt, und wertet erst aus, wenn sie wieder absolut stillsteht. Das spart massiv PC-Leistung!
 
 4. Wie das System funktioniert (Referenzbild & Nullpunkt)
-Wenn die Kamera ruhig steht und die leere Wand (Hintergrund) von der Zielscheibe verdeckt ist, macht das System ein "Referenzbild". 
-Dabei sucht es automatisch das exakte Zentrum der Scheibe (den weißen Punkt) und merkt sich diesen als "Nullpunkt". Ab jetzt vergleicht das System jedes Kamerabild mit dieser Referenz, um neue Löcher zu finden.
+Wenn die Kamera ruhig steht und die leere Wand (Hintergrund) von der Zielscheibe verdeckt ist, erstellt das System automatisch ein "Referenzbild".
+Bei aktiver Ringwertung sucht es dabei selbstständig das exakte Zentrum der Scheibe ("Nullpunkt") – bei 10m-Scheiben über den weißen Punkt im schwarzen Spiegel, bei 50m- oder hellen Scheiben automatisch per Ring-Korrelation. Ab diesem Moment vergleicht die Engine jedes neue Bild mit der Referenz, um frische Einschusslöcher zu isolieren.
 
 5. Treffergröße einstellen (Das Augenmaß für Einsteiger)
-Standardmäßig ist die Zehntel-Ringwertung ausgeschaltet. Das System markiert gefundene Treffer einfach mit einem farbigen Kreis. Damit dieser Kreis auf deinem Monitor exakt so groß ist wie das echte Einschussloch, reicht ein simples Augenmaß:
-- Schieße ein Loch in die Scheibe.
-- Klicke im Live-System auf "Labor & Einstellungen" (Das System pausiert).
-- Passe in der rechten Seitenleiste den Schieberegler "Pixel pro mm (X)" (und Y) so an, dass der angezeigte Trefferkreis das echte Loch auf dem Bildschirm gut abdeckt.
-- Die komplizierten physikalischen Parameter wie "Linsen-Verzerr." oder "Linsen-r^4" kannst du als Einsteiger komplett ignorieren! (Lass sie einfach auf 0 bzw. 2.0).
+Wenn die Zehntel-Ringwertung ausgeschaltet ist, markiert das System Treffer einfach mit einem farbigen Kreis. Damit dieser exakt so groß ist wie das echte Loch, reicht einfaches Augenmaß:
+- Schieße ein Loch in die Scheibe und klicke im Live-System auf "Labor & Einstellungen".
+- Passe in der rechten Seitenleiste "Pixel pro mm (X)" und "(Y)" so an, dass der Trefferkreis das echte Loch gut abdeckt.
+- Die optischen Feinparameter ("Linsen-Verzerr.", "Linsen-r4", "Linsen-Offset", "Optisches Limit") kannst du als Einsteiger komplett ignorieren (einfach auf 0.0 lassen).
 - Klicke abschließend oben auf "✅ Einstellungen speichern".
 
 6. Volle Ringwertung & Optische Kalibrierung (Für Profis)
-Wenn du echte Wettkampf-Präzision mit Zehntelwertung (z. B. 10.9) willst, muss das System die Linsenkrümmung (Fischaugen-Effekt) der Kamera perfekt herausrechnen:
-- Aktiviere in den Erweiterten Einstellungen unter "Zielscheibe" die Option "ringwertung_aktiv = yes".
-- Gehe ins Labor und klicke oben auf den Button "📏 Kalibrierung".
-- Folge den Anweisungen und klicke präzise auf die 20 geforderten Punkte (Ränder der Ringe) im Bild.
-- Das System berechnet nun vollautomatisch das optische Linsenzentrum, die Pixel-Skalierung und die Verzerrung! Klicke danach in der Werkbank auf "✅ Schließen & Übernehmen".
+Für echte Wettkampf-Präzision mit Zehntelwertung (z. B. 10.9) rechnet das System die Linsenkrümmung (Fischaugen-Effekt) exakt heraus:
+- Aktiviere in den Erweiterten Einstellungen unter "Zielscheibe" die Option "ringwertung_aktiv = yes" und wähle deine Scheibe unter "aktive_scheibe".
+- Öffne im Labor oben "⚙️ Werkzeuge → 📏 Kalibrierungs-Assistent".
+- Klicke die geforderten 20 Ring-Punkte an (oder lade eine gespeicherte 20-Punkte-JSON). Bei aktiver Kamera-Kopplung (L ↔ R) steht dir zusätzlich der gekoppelte Feinabgleich über reale Trefferpaare zur Verfügung.
+- Das System berechnet vollautomatisch Linsenzentrum, Skalierung (X/Y) und Verzerrung (r²/r⁴). Klicke danach in der Werkbank auf "✅ Schließen & Übernehmen".
 
 💡 PRO-TIPP: Zentrum setzen (Pixelgenau per Tastatur!)
-Wenn der Nullpunkt der Kamera (das Zentrum) leicht verschoben ist, klicke im Live-Bild auf den Button "Zentrum" und klicke grob in die Mitte der Zielscheibe. Es erscheinen für 15 Sekunden grüne, gestrichelte Orientierungskreise. 
-Nutze in diesen 15 Sekunden die Pfeiltasten (oder W,A,S,D) auf deiner Tastatur! Damit kannst du das Zentrum (und die Ringwertung aller bisherigen Schüsse) extrem präzise Pixel für Pixel an die echte Papierscheibe heranrücken!
+Wenn der Nullpunkt leicht verschoben ist, klicke im Live-Bild auf "Zentrum" und klicke grob in die Mitte der Zielscheibe. Es erscheinen für 15 Sekunden grüne, gestrichelte Orientierungskreise.
+Nutze in diesen 15 Sekunden die Pfeiltasten (oder W, A, S, D), um das Zentrum – und damit die Ringwertung aller bisherigen Schüsse – Pixel für Pixel exakt an die echte Papierscheibe heranzurücken!
 
 7. Schüsse werden nicht richtig erkannt?
-Drücke im Live-System auf "Labor & Einstellungen". Die Kamera pausiert und du kannst in der rechten Seitenleiste mit den Reglern spielen (z. B. "hit_tolerance" verringern, um empfindlicher zu werden). Klicke auf Übernehmen, und das System lernt sofort dazu.
+Öffne im Live-System "Labor & Einstellungen". Die Kamera pausiert und du kannst in der rechten Seitenleiste live mit den Reglern testen (z. B. "hit_tolerance" verringern, um empfindlicher zu werden). Mit "✅ Einstellungen speichern" übernimmt das Live-System die neuen Werte sofort.
 """
 
-# Dieses Dictionary wird vom Labor importiert. 
+# Dieses Dictionary wird vom Labor (LaborUIDeLuebs.py) direkt für alle Tooltips importiert.
 # WICHTIG: Die Keys müssen exakt den Namen in der config.ini entsprechen!
 PARAMETER_LEXIKON = {
-    "cam_left_index": "Bildquelle für die linke Kamera (analog dazu 'cam_right_index' für rechts). Unterstützt 5 verschiedene Quell-Typen:\n• USB-Kamera (Zahl): z.B. 0, 1, 2 (oder OBS Virtual Camera).\n• Videodatei (Pfad): z.B. C:\\Videos\\test.mp4 (Endlosschleife für Trockentests, mit Leertaste pausierbar).\n• Netzwerk-Stream (URL): z.B. rtsp://... oder http://... für IP-Kameras.\n• WINDOW:Fenstertitel (Screen-Capture via MSS): Greift ein sichtbares Programmfenster extrem schnell direkt vom Bildschirm ab (z.B. WINDOW:Video Server E). Das Zielfenster darf nicht verdeckt oder minimiert sein!\n• WIN32:Fenstertitel (Hidden-Window-Capture via PrintWindow): Liest den Grafikpuffer eines Fensters direkt aus Windows aus (z.B. WIN32:Video Server E). Riesenvorteil: Das Zielfenster darf komplett hinter TargetVision versteckt liegen (nur nicht minimieren!).\n\n💡 Optionaler Direkt-Zuschnitt: Mit '|top,bottom,left,right' am Ende (z.B. WIN32:Video Server E|40,10,10,10) lassen sich Fensterrahmen direkt wegschneiden.\n\n💡 Seitenverhältnis-Korrektur (@Breite,Höhe): Wenn ein Programm (wie z.B. alte Videoserver) im Vollbildmodus ein 4:3-Bild unschön auf 16:9 breitzieht, kannst du das Bild direkt beim Einlesen wieder stauchen und entzerren (z.B. WIN32:Video Server E@1440,1080). Das sorgt für exakt runde Zielscheiben und Schusslöcher!",
-    "cam_right_index": "Bildquelle für die rechte Kamera. Unterstützt exakt dieselben Modi wie 'cam_left_index' (inklusive optionalem Zuschnitt '|...' und Seitenverhältnis-Korrektur '@...').",
-    "kamera_backend": "Windows-Schnittstelle zur Kamera. Erlaubte Werte: AUTO, MSMF, DSHOW. \n• MSMF (Media Foundation) erzwingt oft die beste Bildrate (30 FPS), genehmigt sich beim Systemstart aber bis zu 15 Sekunden Ladezeit.\n• DSHOW (DirectShow) startet blitzschnell (1-2 Sekunden), drosselt bei einigen Kameras aber künstlich die Bildrate auf unbrauchbare 5-10 FPS.",
-    "kamera_codec": "Das Video-Format für die USB-Übertragung. Erlaubte Werte: AUTO, MJPG, YUY2, NONE. \nUm hohe Auflösungen (wie 720p oder 1080p) mit 30 FPS flüssig über USB 2.0 zu übertragen, ist MJPG absolutes Pflichtprogramm! Bei unkomprimierten Formaten (wie YUY2) reicht die USB-Bandbreite nicht aus, weshalb Kameras dann entweder die Bildrate massiv drosseln oder das Bild einfach zuschneiden (Cropping).",
-    "kamera_init_modus": "Das Start-Verhalten der Kamera. Erlaubte Werte: PRE, POST. \nBestimmt, wann die Wunsch-Werte (Codec, Auflösung, FPS) an die Kamera gesendet werden.\n• PRE: Übergibt alle Parameter sofort beim Öffnen (Pflicht für flüssiges DSHOW).\n• POST: Öffnet die Kamera nackt und setzt Parameter nachträglich (Pflicht für MSMF, da es bei PRE sonst abstürzt).",
-    "hit_tolerance": "Empfindlichkeit: Wie stark muss sich ein Pixel verändern (Referenz vs. Live), damit es ein Loch ist. Kleinere Werte = empfindlicher (erkennt auch blasse Löcher).",
-    "min_hole_area": "Mindestfläche in Pixeln. Schützt vor winzigem Rauschen und verschobenen Rändern. Erst wenn so viele Pixel verändert sind, gilt es als potenzieller Schuss.",
-    #"caliber_radius": "Projektil-Radius (in Pixeln). Extrem wichtig! Definiert die Größe des echten Projektils. Dient als Basis für die Ringwertung, zeichnet die Trefferkreise auf dem HUD und verhindert als Sperr-Radius Doppelzählungen.",
-    "ausloeser_durch_erschuetterung": "Bei 'Aktiv' wartet das System auf Bewegung (z.B. Seilzuganlage) und scannt erst, wenn das Bild wieder stillsteht. Spart massiv PC-Ressourcen. Bei statischen Scheiben (z.B. Lasertraining) deaktivieren.",
-    "motion_threshold": "Anzahl veränderter Pixel im Bild, ab der eine Erschütterung (Fahrt der Scheibe) erkannt wird. Verhindert das Auslösen durch reines Bildrauschen.",
-    "motion_tolerance": "Farb/Helligkeits-Toleranz für die Bewegungserkennung. Reagiert erst auf Pixel, die sich um mehr als diesen Wert ändern.",
-    "max_image_change_percent": "Notbremse gegen Standbild/Ruckler. Wenn sich schlagartig mehr als X % des Gesamtbildes ändern (z.B. Hand im Bild), wird die Auswertung blockiert, um das Referenzbild zu schützen.",
-    "min_contrast_stddev": "Signalverlust-Schutz (Mindest-Kontrast im Bildkern). Misst den Helligkeits-Kontrast (Standardabweichung im Graustufenbild) in den mittleren 60 % des Kamerabildes. Einfarbige Stand- oder Umschaltbilder (z. B. Grau, Blau oder Schwarz bei AV-Konvertern ohne Signal) liegen nahe 0.0 bis 1.0 und werden vor der Auswertung sowie beim Start zuverlässig ignoriert. Standard: 5.0 (bei kontrastarmen Analog-Kameras oder Scheiben ohne schwarzen Spiegel auf 2.0–3.0 senken; 0.0 = deaktiviert).",
-    "erkennungs_methode": "A = Umschließender Kreis, B = Schwerpunkt, C = Smart-Hybrid (Hough-Kreise + minEnclosingCircle). Methode C ist der stark empfohlene Standard.",
-    #"hybrid_riss_faktor": "Smart-Hybrid: Ab diesem Vergrößerungsfaktor (bezogen auf den Kaliberradius) wird ein unsauberer Riss an den speziellen Hough-Filter übergeben, um das eigentliche Loch zu finden.",
-    #"hybrid_sichel_faktor": "Smart-Hybrid: Löcher, die kleiner als dieser Faktor sind (Sichel-Risse am Rand bestehender Löcher), werden hart gegen echte Treffer aussortiert.",
-    "discard_big_hits": "Massive Risse (größer als dieser Faktor) werden als pure Papierzerstörung gewertet, maskiert und nicht als Treffer gezählt.",
-    "hough_min_faktor": "Hough-Kreis-Begrenzung: Der kleinstmögliche Radius, nach dem der Algorithmus in einem unsauberen Riss sucht (Faktor bezogen auf caliber_radius).",
-    "hough_max_faktor": "Hough-Kreis-Begrenzung: Der größtmögliche Radius, nach dem der Algorithmus sucht.",
-    "hough_param1": "Kanten-Erkennung für unsaubere Löcher. Höhere Werte ignorieren weiche Schatten besser.",
-    "hough_param2": "Kreis-Strenge. Niedrigere Werte finden leichter Kreise, produzieren aber eventuell mehr Fehlalarme.",
-    "blur_kernel_size": "Weichzeichner-Stärke (muss ungerade sein: 3, 5, 7, 9...). Glättet das Bild vor der Analyse. Hohe Werte (z.B. 11) reduzieren Bildrauschen und glätten ausgefranste Kanten, können aber winzige Löcher 'wegbügeln'. Niedrige Werte (z.B. 3) sind präziser, erfordern aber eine absolut scharfe und rauscharme Kamera.",
-    "morph_kernel_size": "Filter-Größe: Schließt kleine Lücken in stark ausgefransten Rissen künstlich, bevor die eigentliche Fläche und das Zentrum berechnet werden.",
-    "max_aspect_ratio": "Anti-Verschiebungs-Filter: Extrem flache, in die Länge gezogene Risse (z.B. durch Papierverschiebung) werden ab diesem Seitenverhältnis ignoriert.",
-    "gesamt_anteil_am_200score": "Gewichtung: Bestimmt, wie stark das rohe, ungefilterte Diff-Bild gegenüber dem neu gestanzten Loch bei der mathematischen Punktebewertung (0-200 Score) gewichtet wird.",
-    #"poll_ms": "Bildwiederholrate (Haupttakt) in Millisekunden. 33 ms entspricht ca. 30 FPS. Niedrigere Werte (schneller) belasten die CPU stärker.",
-    "stillness_frames": "Wie viele Frames am Stück absolute Ruhe herrschen muss, damit das Bild nach einer Erschütterung wieder als 'stabil' gilt.",
-    #"darstellung_ohne_weissabgleich": "Hübscht das Live-Bild für das menschliche Auge auf (mehr Farbe/Kontrast), ohne die eigentliche Erkennung im Hintergrund zu verfälschen.",
-    #"debug_alle_bilder_speichern": "Speichert bei JEDEM erkannten Treffer die rohen und gefilterten Bilder im debug_bilder-Ordner ab. Ausschließlich für Entwicklungszwecke!",
-    # ---> NEU: Die ausgelagerten Magic Numbers für die Tooltips <---
-    "abriss_max_edge_percent": "Abrisskanten-Limit: Eine erkannte Papierkante muss kürzer als dieser prozentuale Anteil des Vollkreis-Umfangs sein (z.B. 0.75 = 75%), um als echter Riss und nicht als geschlossenes Loch (Donut) zu gelten.",
-    "grenzwert_hough": "Battle-Royale Eintrittskarte für den Hough-Filter. Der gefundene Kreis muss zu mindestens X % (z. B. 7.0 %) tatsächlich aus einem dunklen Riss im Bild bestehen, um als Treffer-Kandidat zugelassen zu werden.",
-    #"grenzwert_abriss": "Battle-Royale Eintrittskarte für die Abrisskante. Da ein perfekter Abriss oft nur aus einem hauchdünnen Sichel-Rand besteht, reicht hier ein sehr kleiner Wert (z. B. 1.0 %), damit der Kandidat zugelassen wird.",
-    "abriss_min_hebel": "Stabilitäts-Netz für die Abrisskante. Misst den Abstand (Hebel) in Pixeln zwischen der gefundenen Papierkante und dem Schwerpunkt des Risses. Ist dieser Abstand kleiner als X Pixel (z.B. 3.0), ist der Riss zu klein für eine stabile Richtungspeilung und wird ignoriert.",
-    "abriss_base_bonus": "Basis-Bonus für Abrisskanten. Wird dynamisch mit der Rissfläche multipliziert und auf den Score aufgeschlagen, wenn genau eine echte, abgerissene Papierkante gefunden wird.",
-    #"early_exit_min_score": "Mindest-Score für perfekte Löcher. Liegt der Radius in der Norm und der Score über diesem Wert, wird die aufwändige Deep-Analysis übersprungen (spart CPU-Ressourcen).",
-    #"early_exit_perfect_score": "Makelloser Score: Liegt die Abdeckung über diesem Wert (z.B. 196.0), wird die Form als so perfekt eingestuft, dass die Deep-Analysis selbst bei leichten Radius-Abweichungen übersprungen wird.",
-    "min_score_valid": "Fehlalarm-Filter & Early-Exit. Kandidaten, deren Basis-Score unter 20% dieses Wertes liegen (z.B. < 14.0 bei min_score_valid = 70.0), werden sofort verworfen. Finaler Score unter diesem Wert wird ebenfalls nicht gewertet.",
-    "clipping_factor_history": "Sperr-Radius für die Historie (Faktor des Kaliber-Radius). Ein neuer Kandidat muss diesen Mindestabstand zu allen ALTEN (bereits bestätigten) Schüssen einhalten, um nicht als Doppelzählung blockiert zu werden.",
-    "clipping_factor_current": "Sichel-Duell-Radius (Faktor des Kaliber-Radius). Wenn zwei Kandidaten im SELBEN Frame zu nah beieinander liegen, tritt dieser Filter in Kraft und nur das Fragment mit dem höheren Score überlebt.",
-    # ---> NEUE TOOLTIPS <---
-    "px_pro_mm": "Kamera-Skalierung: Definiert, wie viele Pixel im Kamerabild genau einem Millimeter auf der echten Zielscheibe entsprechen. Wird beim Kalibrieren per Augenmaß mit dem grünen Ring ermittelt.",
-    "caliber_durchmesser": "Offizielles Projektilmaß in Millimetern. Dient als physische Berechnungs-Grundlage für alle Skalierungen, Filter und Ring-Erkennungen.",
-    "randaufschlag_cumulative": "Panzer-Sticker-Filter (in Pixeln). Bläst das frisch gefundene Treffer-Loch künstlich auf, bevor es als Schablone in die Zeitlinie (Historie) gestempelt wird. Verschluckt zuverlässig ausgefranste Ränder von alten Schüssen.",
-    "max_treffer_je_frame": "Hard-Limit: Wie viele NEUE Treffer darf das System maximal in einem einzigen Bild (Frame) finden? Wert 0 = Unbegrenzt. Schützt vor massivem Bildrauschen.",
-    "farb_bonus_aktiv": "Wandfarben-Spion (Chrominanz-Filter). Die Basis-Erkennung berücksichtigt bereits wenn sich die Farben zum Referenzbild geändert hat. Dieser Filter analysiert ZUSÄTZLICH, ob der geänderte Bereich sich in Richtung dem Farbton der Hintergrundfarbe geändert hat. Damit werden z.B. ausgefranste Ränder nicht mehr als Änderung bewertet.",
-    "farb_bonus_limit": "Farb-Toleranzbereich (Übergangsfaktor). Dies ist kein harter Grenzwert, sondern bestimmt die Weichheit des Filters. Er regelt, wie stark ein Pixel von der idealen Wandfarbe abweichen darf, bevor er gleitend auf null gedämpft wird. Größere Werte (z. B. 275) machen den Übergang sanfter, sodass auch beschattete, ausgefranste Risse noch anteilig als Treffer gewertet werden.",
-    "farb_bonus_kurve": "Gradationskurve für den Farb-Bonus. Ein Exponent (z.B. 2.0). Bestimmt, wie 'aggressiv' sich der Farb-Bonus aufschaukelt, je näher ein Pixel an der reinen Wandfarbe ist.",
-    "lens_offset_x": "Horizontale Verschiebung des optischen Linsenzentrums (in Pixeln) relativ zur Bildmitte. Da Kamerasensoren im Gehäuse oft minimal außermittig sitzen oder schräg auf die Scheibe blicken, liegt der Punkt der geringsten Verzerrung selten exakt in der Bildmitte. Wird vom 20-Punkte-Kalibrierungs-Assistenten automatisch ermittelt.",
-    "lens_offset_y": "Vertikale Verschiebung des optischen Linsenzentrums (in Pixeln) relativ zur Bildmitte. Bildet zusammen mit 'lens_offset_x' den wahren optischen Ursprung, von dem aus die radiale Linsenverzerrung berechnet wird.",
-    "linsen_verzerrung": "Quadratischer Haupt-Koeffizient (r²) der radialen Linsenverzerrung (Fischaugen- / Tonnen- oder Kissenverzerrung). Korrigiert die optische Krümmung des Objektivs. Negative Werte gleichen typische Weitwinkel-Tonnenverzerrungen aus, positive Werte strecken das Raster nach außen.",
-    "linsen_verzerrung_r4": "Ordnungs-Koeffizient 4. Grades (r⁴) für den extremen Randbereich der Linse. Arbeitet im Team mit 'linsen_verzerrung' (r²), um komplexe, nicht-lineare Objektivwölbungen am äußeren Rand der Zielscheibe hochpräzise glattzuziehen.",
-    "linsen_verzerrung_limit": "Optisches Sicherheits-Korsett (Radius in mm ab Linsenzentrum). Da Polynome 4. Grades (r⁴) außerhalb des kalibrierten Bereichs mathematisch stark ausschlagen ('explodieren') können, schaltet die Engine ab diesem Radius automatisch auf eine geradlinige Tangente (konstante Steigung) um.\n\n💡 Spezialfall 0.0 (Auto-Korsett): Steht der Wert auf 0.0, ist das Limit NICHT unbegrenzt! Das System wählt dann vollautomatisch den Radius des 3er-Rings (bzw. 1er-Rings) der aktiven Zielscheibe als sichere Grenze. (Für ein echtes 'Unbegrenzt' zu Testzwecken einfach einen hohen Wert wie 999.0 eintragen).",
-    # ---> NEUE TOOLTIPS FÜR EXPORT & ANZEIGE <---
-    "detail_export_aktiv": "Zeigt im Labor in Ansicht 2) die Subpixel-Ergebnisse an. Zudem können alle Battle-Royale-Kandidaten mit Pfeiltaste Up/Down angezeigt werden.\nHINWEIS: Im Live-System lieber ausgeschaltet lassen aus Performancegründen.",
-    "serien_gruppierung": "Fasst die Ringwertung im Live-Bild in Serien zusammen (z.B. '3' für 3er-Serien). Bei '0' ist das Feature deaktiviert und alle Schüsse werden fortlaufend nummeriert.",
-    "treffer_zoom": "Zoomfaktor bei der Treffererkennung (z.B. 3 = 3x-facher Zoom). Das System zoomt bei einem neuen Schuss automatisch auf das Loch heran, damit der Schütze den Treffer sofort im Detail sieht.",
-    "treffer_anzeigedauer": "Anzeigedauer in Sekunden. Bestimmt, wie lange der herangezoomte Treffer auf dem Monitor groß eingeblendet bleibt, bevor das System wieder in die Gesamtansicht der Zielscheibe wechselt.",
-    "verschiebungskorrektur": "Zweistufige Bild-Stabilisierung (yes/no). Gleicht leichte Kamerawackler oder ein ungenaues Anhalten der Seilzuganlage automatisch aus – zuerst grob über die Zielscheiben-Ringe, danach pixelgenau über bereits bekannte Schusslöcher als Ankerpunkte.",
-    "fps_limit": "Maximale Bildwiederholrate der Benutzeroberfläche (z. B. 30). Begrenzt die CPU-Last bei sehr schnellen Quellen (wie OBS oder lokalen Videos) und ersetzt das alte 'poll_ms'.",
-    "kamera_bildrate": "Ziel-Bildrate (FPS) beim Auslesen der Kameraquelle. Bei USB-Kameras ein Wunschwert an den Treiber; bei WINDOW/WIN32-Fensterabgriff bremst dieser Wert die Abfragen aktiv (z. B. auf 10–15 FPS), um Flackern in fremden Kamera-Programmen zu verhindern.",
-    "belichtung_links": "Manuelle Kamera-Belichtung für links (analog 'belichtung_rechts'). Erlaubte Werte: 'Standard' (unverändert), 'Auto' oder manuelle Stufen (meist -1 bis -10, kleinere Werte = dunkler/kürzere Belichtungszeit gegen Bewegungsunschärfe). Wird bei Streams, Videos und Fensterabgriff ignoriert.",
+    # --- [Zielscheibe] ---
+    "aktive_scheibe": "Name der verwendeten Zielscheibe. Muss exakt einem Eintrag in der 'zielscheiben.json' entsprechen (z. B. Luftpistole_10m, Laufende_Scheibe_50m). Bestimmt alle Ring-Durchmesser, das offizielle Wettkampf-Kaliber und das automatische optische Limit.",
+    "ringwertung_aktiv": "Schaltet die offizielle Ringwertung (inkl. Zehntelwertung bis 10.9) sowie die automatische Nullpunkt-Suche ein (yes) oder aus (no).",
+    "ringwertung_nachkommastellen": "Anzahl der Nachkommastellen für die Ring-Anzeige und Auswertung (Standard: 1 für Zehntelwertung wie 10.4; 0 für ganze Ringe).",
+    "kamera_kopplung": "Koppelt Kamera Links und Rechts auf dieselbe Zielscheibe (yes/no). Erkennt eine Kamera einen neuen Treffer, wird er per 'Staffelstab' in mm auf die Gegenseite projiziert und dort nur maskiert (Score-Lock), sodass kein Schuss doppelt gezählt wird. Aktiviert zudem die gekoppelte L↔R-Kalibrierung und Diagnose im Labor.",
+    "kamera_kopplung_toleranz": "Fang-Radius für den Staffelstab bei aktiver Kamera-Kopplung (Faktor bezogen auf den Kaliber-Radius, z. B. 1.0 bis 2.5). Innerhalb dieses Suchfensters um die projizierte Position wird ein Loch auf der Gegenseite als derselbe Treffer erkannt und maskiert.",
+    "kamera_kopplung_rotation": "Relativer Rollwinkel-Ausgleich (in Grad) zwischen Kamera Rechts und Kamera Links bei aktiver Kamera-Kopplung (Standard: 0.0). Gleicht mechanische Verdrehungen der rechten Kamera sauber an der mm-Grenze aus, ohne die Linsenverzerrung (r²/r⁴) zu verbiegen. Den exakten Wert liefert im Labor '⚙️ Werkzeuge → 📊 Abweichungen vergleichen'.",
+
+    # --- [Kameras] ---
+    "nutze_kamera_links": "Aktiviert (yes) oder deaktiviert (no) die linke Kamera im Live-System.",
+    "nutze_kamera_rechts": "Aktiviert (yes) oder deaktiviert (no) die rechte Kamera im Live-System.",
+    "cam_left_index": (
+        "Bildquelle für die linke Kamera (analog 'cam_right_index' für rechts). Unterstützt 5 Quell-Typen:\n"
+        "• USB-Kamera (Zahl): z. B. 0, 1, 2 (oder OBS Virtual Camera).\n"
+        "• Videodatei (Pfad): z. B. C:\\Videos\\test.mp4 (Endlosschleife für Tests, Leertaste = Pause; Anführungszeichen werden automatisch bereinigt).\n"
+        "• Netzwerk-Stream (URL): rtsp://... oder http://... (inkl. nativem HTTP-MJPEG-Reader mit Auto-Reconnect für Raspberry Pi / Flask / ustreamer).\n"
+        "• WINDOW:Fenstertitel (MSS Screen-Capture): Greift ein sichtbares Fenster direkt vom Monitor ab (darf nicht verdeckt oder minimiert sein!).\n"
+        "• WIN32:Fenstertitel (PrintWindow / DWM): Liest das Fenster direkt aus Windows aus – darf komplett hinter TargetVision verdeckt liegen (nur nicht minimieren!).\n\n"
+        "🔧 Optionale Zusatz-Filter am Ende der Quelle (Schreib-Reihenfolge beliebig!):\n"
+        "1) >X,Y  [NUR WINDOW & WIN32]: Verschiebt das Zielfenster beim Start einmalig an Bildschirmposition X,Y (z. B. >1920,50 auf einen Zweitmonitor/HDMI-Dummy). Bei USB/Video/Stream wirkungslos.\n"
+        "2) @Breite,Höhe  [ALLE Quellen]: Entzerrt/skaliert das volle Bild ZUERST auf diese Zielgröße (beide Werte > 10, z. B. @1440,1080 gegen verzerrte 4:3-auf-16:9-Videoserver).\n"
+        "3) |top,bottom,left,right  [ALLE Quellen]: Schneidet DANACH (auf dem ggf. bereits entzerrten Bild) Ränder/Fensterrahmen in Pixeln weg (z. B. |84,46,16,16).\n\n"
+        "Beispiel: WINDOW:Video Server E@1440,1080|84,46,16,16>1920,50\n"
+        "Hinweis: '|...' entfernt fremde Rahmen und bildet die neue Basis-Auflösung; der spätere Zielscheiben-Zuschnitt erfolgt über [Crop_Links/Rechts]."
+    ),
+    "cam_right_index": "Bildquelle für die rechte Kamera. Unterstützt exakt dieselben Quell-Typen und optionalen Zusatz-Filter ('>X,Y', '@Breite,Höhe', '|top,bottom,left,right' in beliebiger Schreib-Reihenfolge) wie 'cam_left_index'.",
+    "cam_width_links": "Gewünschte horizontale Auflösung (Breite in Pixeln) für Kamera Links bei USB-Kameras (z. B. 1280 oder 1920). Dient zudem als Fallback-Breite, falls noch kein Frame vorliegt.",
+    "cam_height_links": "Gewünschte vertikale Auflösung (Höhe in Pixeln) für Kamera Links bei USB-Kameras (z. B. 720 oder 1080).",
+    "cam_width_rechts": "Gewünschte horizontale Auflösung (Breite in Pixeln) für Kamera Rechts bei USB-Kameras (z. B. 1280 oder 1920).",
+    "cam_height_rechts": "Gewünschte vertikale Auflösung (Höhe in Pixeln) für Kamera Rechts bei USB-Kameras (z. B. 720 oder 1080).",
+    "px_pro_mm": "Kamera-Skalierung: Definiert, wie viele Pixel im Kamerabild genau einem Millimeter auf der echten Zielscheibe entsprechen. Wird beim Kalibrieren ermittelt.",
+    "belichtung_links": "Manuelle Kamera-Belichtung für links. Erlaubte Werte: 'Standard' (unverändert), 'Auto' oder manuelle Stufen (-1 bis -10; kleinere Werte = dunkler/kürzere Belichtungszeit gegen Bewegungsunschärfe). Wird bei Streams, Videos und Fensterabgriff ignoriert.",
+    "belichtung_rechts": "Manuelle Kamera-Belichtung für rechts. Erlaubte Werte: 'Standard', 'Auto' oder manuelle Stufen (-1 bis -10). Wird bei Streams, Videos und Fensterabgriff ignoriert.",
+    "lens_offset_x": "Horizontale Verschiebung des optischen Linsenzentrums (in Pixeln) relativ zur Bildmitte. Da Kamerasensoren oft minimal außermittig sitzen, liegt der Punkt geringster Verzerrung selten exakt in der Mitte. Wird vom Kalibrierungs-Assistenten automatisch ermittelt.",
+    "lens_offset_y": "Vertikale Verschiebung des optischen Linsenzentrums (in Pixeln) relativ zur Bildmitte. Bildet zusammen mit 'lens_offset_x' den wahren optischen Ursprung für die radiale Entzerrung.",
+    "linsen_verzerrung": "Quadratischer Haupt-Koeffizient (r²) der radialen Linsenverzerrung (Tonnen-/Kissenverzerrung). Negative Werte gleichen typische Weitwinkel-Tonnenverzerrungen aus, positive Werte strecken das Raster nach außen.",
+    "linsen_verzerrung_r4": "Ordnungs-Koeffizient 4. Grades (r⁴) für den äußeren Randbereich der Linse. Arbeitet im Team mit 'linsen_verzerrung' (r²), um komplexe Objektivwölbungen am Scheibenrand glattzuziehen.",
+    "linsen_verzerrung_limit": "Optisches Sicherheits-Korsett (Radius in mm ab Linsenzentrum). Da Polynome 4. Grades (r⁴) außerhalb des kalibrierten Bereichs stark ausschlagen können, schaltet die Engine ab diesem Radius automatisch auf eine geradlinige Tangente um.\n\n💡 Spezialfall 0.0 (Auto-Korsett): Steht der Wert auf 0.0, wählt das System automatisch den Radius des 3er-Rings (bzw. 1er-Rings) der aktiven Zielscheibe als sichere Grenze. Für ein echtes 'Unbegrenzt' zu Testzwecken einfach z. B. 999.0 eintragen.",
+    "kamera_backend": "Windows-Schnittstelle für USB-Kameras. Erlaubte Werte: AUTO, MSMF, DSHOW.\n• MSMF (Media Foundation) erreicht oft volle 30 FPS, braucht beim Start aber teils bis zu 15 Sekunden.\n• DSHOW (DirectShow) startet in 1–2 Sekunden, drosselt bei manchen Kameras jedoch die Bildrate.",
+    "kamera_codec": "Video-Format für die USB-Übertragung. Erlaubte Werte: AUTO, MJPG, YUY2, NONE.\nFür 720p/1080p mit 30 FPS über USB 2.0 ist MJPG fast immer Pflicht, da unkomprimiertes YUY2 die USB-Bandbreite sprengt.",
+    "kamera_init_modus": "Start-Verhalten für USB-Kameras. Erlaubte Werte: PRE, POST.\n• PRE: Übergibt Codec, Auflösung und FPS sofort beim Öffnen (empfohlen für DSHOW).\n• POST: Öffnet die Kamera erst und setzt Parameter nachträglich (oft nötig für MSMF).",
+
+    # --- [Erkennung] ---
+    "ausloeser_durch_erschuetterung": "Bei 'yes' wartet das System auf Bewegung (z. B. Seilzuganlage) und wertet erst aus, wenn das Bild wieder stillsteht. Spart massiv CPU-Last. Bei statischen Scheiben oder Lasertraining auf 'no' stellen.",
+    "erkennungs_methode": "A = Umschließender Kreis (MEC), B = Schwerpunkt (CoG), C = Smart-Hybrid / Battle Royale (CoG + MEC + Hough-Kreise + Abrisskante). Methode C ist der stark empfohlene Standard.",
+    "hit_tolerance": "Empfindlichkeit: Wie stark muss sich ein Pixel verändern (Referenz vs. Live), damit es als Loch zählt. Kleinere Werte = empfindlicher (erkennt auch blasse Löcher).",
+    "min_hole_area": "Mindestfläche in Pixeln. Schützt vor winzigem Bildrauschen und leichten Kantenverschiebungen. Erst ab dieser Pixelanzahl wird eine Kontur als potenzieller Schuss geprüft.",
+    "caliber_durchmesser": "Erkennungs-Projektilmaß in Millimetern. Dient der Computer-Vision-Engine als Prüf-Durchmesser für Loch-Scores, Hough-Radien und Doppelzählungs-Schutz.",
+    "discard_big_hits": "Massive Risse (größer als dieser Faktor × Kaliber-Radius) werden als Papierzerstörung gewertet, still maskiert und nicht als Treffer gezählt.",
+    "hough_min_faktor": "Hough-Kreis-Begrenzung: Kleinstmöglicher Such-Radius in unsauberen Rissen (Faktor bezogen auf den lokalen Kaliber-Radius).",
+    "hough_max_faktor": "Hough-Kreis-Begrenzung: Größtmöglicher Such-Radius in unsauberen Rissen (Faktor bezogen auf den lokalen Kaliber-Radius).",
+    "hough_param1": "Kanten-Schwellwert für den Hough-Algorithmus. Höhere Werte ignorieren weiche Schatten zuverlässiger.",
+    "hough_param2": "Kreis-Strenge für den Hough-Algorithmus. Niedrigere Werte finden leichter Kreise, können aber mehr Kandidaten erzeugen.",
+    "grenzwert_hough": "Battle-Royale-Eintrittskarte für den Hough-Filter: Der gefundene Kreis muss zu mindestens X % (z. B. 7.0 %) auf neuem Riss liegen, um zugelassen zu werden.",
+    "blur_kernel_size": "Weichzeichner-Stärke vor der Analyse (ungerade Zahl: 1, 3, 5, 7...; 0/1 = aus). Höhere Werte glätten Bildrauschen, können aber winzige 50m-Löcher abschwächen. Im Labor in Ansicht 7 ('Engine-Brille') direkt sichtbar.",
+    "morph_kernel_size": "Morphologie-Filtergröße (Close): Schließt kleine Lücken in stark ausgefransten Rissen, bevor Fläche und Zentrum berechnet werden (0 = aus).",
+    "max_aspect_ratio": "Anti-Verschiebungs-Filter: Extrem schmale, hochkant in die Länge gezogene Fragmente (Höhe/Breite > Limit) werden als Störung ignoriert und maskiert.",
+    "gesamt_anteil_am_200score": "Score-Gewichtung: Bestimmt den Anteil des gesamten Diff-Bildes (inkl. Historie) gegenüber dem rein neuen Fragment im 0–200-Punkte-Bewertungssystem.",
+    "abriss_max_edge_percent": "Abrisskanten-Limit: Eine erkannte Papierkante muss kürzer als dieser Anteil des Vollkreis-Umfangs sein (z. B. 0.75 = 75 %), um als echter Abriss und nicht als geschlossenes Loch zu gelten.",
+    "abriss_base_bonus": "Basis-Bonus für Abrisskanten. Wird quadratisch mit der Rissfläche skaliert und auf den Score aufgeschlagen, wenn genau eine echte Abrisskante gefunden wurde.",
+    "abriss_min_hebel": "Stabilitäts-Netz für die Abrisskante (in Pixeln): Mindestabstand zwischen Papierkante und Rumpf-Schwerpunkt für eine stabile Richtungspeilung.",
+    "min_score_valid": "Fehlalarm-Filter & Early-Exit: Basis-Kandidaten unter 20 % dieses Wertes werden sofort verworfen; finale Sieger unter diesem Wert werden nicht als Treffer gewertet.",
+    "clipping_factor_history": "Sperr-Radius zur Historie (Faktor × Kaliber-Radius). Ein neuer Treffer muss diesen Mindestabstand zu allen bereits bestätigten Schüssen einhalten, um Doppelzählungen zu verhindern.",
+    "clipping_factor_current": "Sichel-Duell-Radius im selben Frame (Faktor × Kaliber-Radius). Liegen zwei Fragmente im selben Bild zu nah beieinander, überlebt nur das mit dem höheren Score.",
+    "max_treffer_je_frame": "Hard-Limit: Maximale Anzahl neuer Treffer pro einzelnem Frame (nach Fläche sortiert). 0 = unbegrenzt.",
+    "randaufschlag_cumulative": "Panzer-Sticker-Filter (in Pixeln): Erweitert frisch erkannte Löcher vor dem Stempeln in die kumulative Maske, um ausgefranste Ränder bei Folge-Frames ruhigzustellen.",
+    "farb_bonus_aktiv": "Wandfarben-Spion (Chrominanz-Filter): Dämpft Bildänderungen, deren Farbton nicht in Richtung der konfigurierten Hintergrundfarbe geht. Unterdrückt zuverlässig ausgefranste Papierränder und Schatten.",
+    "farb_bonus_limit": "Farb-Toleranzbereich des Farb-Bonus (Übergangsbreite im normierten Farbraum). Größere Werte (z. B. 200–300) machen den Übergang weicher, sodass auch leicht beschattete Löcher noch erkannt werden.",
+    "farb_bonus_kurve": "Gradationskurve (Exponent, z. B. 2.0–3.0) für den Farb-Bonus. Steuert, wie steil Pixel abseits der idealen Hintergrundfarbe gedämpft werden.",
+    "detail_export_aktiv": "Exportiert Subpixel-Daten und alle Battle-Royale-Kandidaten für das Labor (Subpixel-Overlay in Ansicht 1 & 2 sowie VAR-Modus mit Pfeiltaste Rauf/Runter).\nHINWEIS: Im Live-System aus Performancegründen auf 'no' lassen.",
+    "verschiebungskorrektur": "Zweistufige Bild-Stabilisierung (yes/no). Gleicht leichte Kamerawackler oder ungenaues Anhalten der Seilzuganlage aus – zuerst grob über die Zielscheiben-Ringe, danach pixelgenau über bekannte Schusslöcher (bei aktiver Kamera-Kopplung inkl. qualitätsgefilterter Staffelstab-Anker der Gegenseite).",
+    "min_contrast_stddev": "Signalverlust-Schutz (Mindest-Kontrast im Bildkern): Misst die Grauwert-Standardabweichung in den mittleren 60 % des Bildes. Einfarbige Stand-/Umschaltbilder (Grau/Blau/Schwarz ohne Signal) liegen nahe 0 und werden ignoriert. Standard: 5.0 (0.0 = aus).",
+
+    # --- [Timing] ---
+    "fps_limit": "Maximale Bildwiederholrate der GUI-Hauptschleife (z. B. 30). Begrenzt die CPU-Last bei sehr schnellen Quellen (OBS, lokale Videos).",
+    "kamera_bildrate": "Ziel-Bildrate (FPS) beim Auslesen der Kameraquelle. Bei USB ein Treiber-Wunschwert; bei WINDOW/WIN32 bremst dieser Wert die Abfragen aktiv (z. B. 10–15 FPS), um Flackern im fremden Programm zu vermeiden.",
+    "stillness_frames": "Anzahl aufeinanderfolgender ruhiger Frames nach einer Bewegung, ab der die Scheibe als absolut stabil gilt und ausgewertet wird.",
+    "still_stack_size": "Anzahl der ruhigen Frames, die kurz vor der Auswertung gemittelt (gestackt) werden, um analoges Bildrauschen vor dem Referenz-Vergleich zu reduzieren (1 = kein Stacking).",
+    "motion_threshold": "Anzahl veränderter Pixel im Bild, ab der eine Bewegung/Fahrt der Scheibe erkannt wird. Schützt vor Fehlauslösungen durch Bildrauschen.",
+    "motion_tolerance": "Helligkeits-Toleranz für die Bewegungserkennung. Pixel gelten erst als bewegt, wenn sie sich um mehr als diesen Wert verändern.",
+    "max_image_change_percent": "Sanity-Check / Notbremse (in % der Bildfläche, geprüft auf dem ungedämpften Diff): Ändert sich schlagartig mehr als dieser Anteil (z. B. Hand im Bild, Lichtwechsel), wird der Frame ignoriert.",
+
+    # --- [Hintergrund_Links / Hintergrund_Rechts] ---
+    "rgb_r": "Rot-Anteil (0–255) der leeren Hintergrundwand hinter der Zielscheibe. Dient für die Pausenerkennung (Scheibe weg) sowie als Soll-Farbe für den Farb-Bonus.",
+    "rgb_g": "Grün-Anteil (0–255) der leeren Hintergrundwand hinter der Zielscheibe.",
+    "rgb_b": "Blau-Anteil (0–255) der leeren Hintergrundwand hinter der Zielscheibe.",
+    "tolerance": "Farb-Toleranz (± pro RGB-Kanal) für die Hintergrund-Erkennung ('Scheibe weg / Wand sichtbar'). Gleicht leichte Lichtschwankungen aus.",
+    "min_area_percent": "Ab wie viel Prozent erkannter Wandfarbe im Kamerabild das System entscheidet: 'Zielscheibe ist außer Sicht' und die Auswertung automatisch pausiert.",
+
+    # --- [Crop_Links / Crop_Rechts] ---
+    "cut_top": "Schneidet oben X Pixel vom Kamerabild ab (nach eventuellem Quellen-Zuschnitt '|...'). Wird bei der optischen Linsenmitte automatisch eingerechnet.",
+    "cut_bottom": "Schneidet unten X Pixel vom Kamerabild ab.",
+    "cut_left": "Schneidet links X Pixel vom Kamerabild ab. Wird bei der optischen Linsenmitte automatisch eingerechnet.",
+    "cut_right": "Schneidet rechts X Pixel vom Kamerabild ab.",
+
+    # --- [Anzeige] ---
+    "vollbild": "Startet das Live-System im rahmenlosen Vollbild-/Kiosk-Modus (yes/no) für den Schießstand-Monitor.",
+    "serien_gruppierung": "Fasst die Ringwertung im Live-Bild in Serien zusammen (z. B. 3 für 3er- oder 10 für 10er-Serien). Bei 0 werden alle Schüsse fortlaufend summiert.",
+    "treffer_zoom": "Zoomfaktor bei einem neuen Treffer im Live-Bild (z. B. 3 = 3x-Zoom), damit der Schütze den Einschlag sofort im Detail sieht.",
+    "treffer_anzeigedauer": "Anzeigedauer des automatischen Treffer-Zooms in Sekunden, bevor wieder auf die Gesamtansicht zurückgeschaltet wird.",
     "live_stream": "Aktiviert den integrierten Web-Stream für Zuschauer auf Smartphones oder Tablets im lokalen Netzwerk (yes/no).",
     "live_stream_port": "Netzwerk-Port für den Zuschauer-Webstream (Standard: 8080, Aufruf im Browser über http://<PC-IP>:8080).",
     "live_stream_fps": "Bildwiederholrate für den Zuschauer-Webstream (z. B. 10). Bei 0 ist die Übertragung pausiert.",
+    "data_pin": "PIN-Schutz für geschützte Daten-/Admin-Aktionen (z. B. beim Web-Interface oder sensiblen Aktionen).",
+
+    # --- [WM_Shot] ---
     "export_pfad": "Zielordner für den WM-Shot-Export (lokaler Pfad oder Netzlaufwerk, z. B. savegames/wmshot_export).",
 }
 
@@ -126,7 +167,7 @@ DATENSTRUKTUR_TEXT = """Ein Blick unter die Haube: Wo speichert das System was?
 Obwohl du fast alles bequem über die Programmoberfläche steuern kannst, ist es gut zu wissen, wie die Datenstruktur im Hintergrund arbeitet.
 
 📄 config.ini
-Die Hauptkonfigurationsdatei im Hauptordner. Hier speichert das System alle Einstellungen (Kameras, Erkennung, Anzeige). Wenn du im Menü "Erweiterte Einstellungen" etwas änderst, wird es direkt hier hineingeschrieben. 
+Die Hauptkonfigurationsdatei im Hauptordner. Hier speichert das System alle Einstellungen (Kameras, Erkennung, Anzeige). Wenn du im Labor auf "✅ Einstellungen speichern" klickst, werden die aktuellen Werte direkt hier hineingeschrieben.
 
 📂 debug_bilder/ (Der Live-Puffer)
 Das Kurzzeitgedächtnis des Live-Systems. Hier speichert TargetVision das aktuelle Referenzbild, die Startmasken und die Differenzbilder des *laufenden* Matches. Speichert man ein Match oder macht einen Reset, räumt das System diesen Ordner automatisch auf.
@@ -137,17 +178,17 @@ Die Datenbank für die Ring-Durchmesser (in Millimetern). Wenn dein Schützenver
 📂 savegames/
 Hier liegen alle deine gespeicherten Erfolge:
 - highscore.json: Die "Bestenliste". Sie speichert nur die reinen Text-Daten (Namen, Ringe, Datum), damit die Highscore-Tabelle blitzschnell laden kann.
-- logs/ (Die Match-Archive): Für jedes gespeicherte Match wird hier ein ZIP (z.B. MATCH000042.zip) abgelegt. Dieses ZIP enthält die Zeitlinie aller Schüsse (match.json), einen Snapshot der Einstellungen und alle Kamerabilder. Das ist die Datei, die du später im Labor analysieren kannst.
+- logs/ (Die Match-Archive): Für jedes gespeicherte Match wird hier ein ZIP (z. B. MATCH000042.zip) abgelegt. Dieses ZIP enthält die Zeitlinie aller Schüsse (match.json), einen Snapshot der Einstellungen und alle Kamerabilder. Das ist die Datei, die du später im Labor analysieren kannst.
 - rec/ (Video-Aufnahmen): Hier landen deine mit dem Rec-Button aufgezeichneten MP4-Videos (benannt nach Datum und Uhrzeit). Der Video-Zeitraffer im Labor findet das passende Video zu einem geladenen Match hier automatisch.
-
 
 📂 labor_export/ (Die Transit-Zone)
 Der Maschinenraum für das "Live-Tuning". Wenn du aus dem Live-System ins Labor wechselst, packt das System alle Live-Bilder in eine "Live_Tuning_Bridge.zip" und legt sie hier ab.
-Klickst du im Labor auf "Übernehmen", generiert es die "Live_Tuning_Handover.zip". Das Live-System wacht auf, schluckt diese neue Datei, aktualisiert sich und löscht die Handover-Datei danach spurlos. Zudem findest du hier automatische Vorher/Nachher-Backups, falls du dich bei den Parametern verrannt hast.
+Klickst du im Labor auf "✅ Einstellungen speichern", generiert es die "Live_Tuning_Handover.zip". Das Live-System wacht auf, schluckt diese neue Datei, aktualisiert sich und löscht die Handover-Datei danach spurlos. Zudem findest du hier automatische Vorher/Nachher-Backups sowie optionale Ebenen-Exporte (.ora/.svg).
 
 📂 testcases/
-Wenn du im Labor ein Match absolut perfektionierst und als "Golden Master" (Als Test-Case exportieren) abspeicherst, landet das fertige, unabhängige ZIP-Paket in diesem Ordner.
+Wenn du im Labor ein Match perfektionierst und als "Golden Master" (Test-Case-Export) abspeicherst, landet das fertige, unabhängige ZIP-Paket in diesem Ordner.
 """
+
 LABOR_TEXT = """🔬 Das Labor: Dein Werkzeugkasten & Deine Zeitmaschine
 
 Das Labor hat zwei verschiedene Betriebs-Modi:
@@ -156,31 +197,41 @@ Das Labor hat zwei verschiedene Betriebs-Modi:
 Startest du das Labor ohne ein Match, bearbeitest du direkt die globale config.ini. Alles, was du speicherst, gilt für zukünftige Matches am Schießstand.
 
 [ 2 ] ZIP-Paket laden (Die Sandbox)
-Lädst du ein historisches Match, siehst du die Parameter von damals. Du kannst gefahrlos testen ("Was wäre wenn...?"). Es geht nichts kaputt, da alles nur im RAM berechnet wird.
-Achtung: Wenn Du jetzt "Einstellungen Speichern" verwendest, dann  nimmst du die aktuell sichtbaren Einstellungen und überschreibst damit gnadenlos dein Live-System für die Zukunft!
+Lädst du ein historisches Match, siehst du die Parameter von damals. Du kannst gefahrlos testen ("Was wäre wenn...?"). Es geht nichts kaputt, da alles nur im RAM simuliert wird.
+Achtung: Wenn du "✅ Einstellungen speichern" klickst, überschreibst du damit die globale config.ini deines Live-Systems für die Zukunft!
 
 --- 🎮 STEUERUNG (Maus & Tastatur) ---
+• Pfeil Links / Rechts: Bild auf der Zeitleiste vor- und zurückspulen
 • Mausrad: Rein- und Rauszoomen
 • L-Klick + Ziehen: Das Bild verschieben (Panning)
 • Strg + L-Klick + Ziehen: Rahmen-Zoom aufziehen
-• R-Klick (oder M-Klick): Zoom zurücksetzen & Zentrieren
-• W, A, S, D: Zielscheiben-Zentrum manuell Pixel für Pixel verschieben
-• ESC: Bricht Röntgenblick, VAR-Modus und Rahmen-Zoom ab
+• Mittelklick: Ansicht auf den neuesten Schuss zentrieren
+• Rechtsklick: Ansicht komplett zurücksetzen (Auto-Fit)
+• W, A, S, D: Zielscheiben-Zentrum (Nullpunkt) Pixel für Pixel feinjustieren
+• ESC: Aktionen abbrechen (Röntgenblick, VAR-Modus, Rahmen-Zoom) bzw. letzten Kalibrierungs-Klick zurücknehmen
 
 --- 🎯 SCHUSS-ANALYSE & RÖNTGENBLICK ---
-• L-Klick auf einen Schuss: Aktiviert den Röntgen-Scan (Zeigt Frame-Nummer und berechnete Kreise).
+• L-Klick auf einen Schuss: Aktiviert den Röntgen-Scan (zeigt Frame-Nummer und berechnete Kreise).
 • Strg + L-Klick auf einen Schuss: 🚀 Zeitreise! Springt direkt zu dem Bild, in dem dieser Schuss gefallen ist.
 
 --- 👑 BATTLE ROYALE (VAR-Modus) ---
 ⚠️ WICHTIG: Funktioniert nur, wenn unter "Erweiterte Einstellungen" der Parameter "detail_export_aktiv" eingeschaltet ist!
-• Drücke [Pfeil Rauf] oder [Pfeil Runter]: Blättert live durch alle verworfenen und siegreichen Kandidaten (Hough, Schwerpunkt, Abrisskante) eines Schusses.
+• Drücke [Pfeil Rauf] oder [Pfeil Runter]: Blättert live durch alle verworfenen und siegreichen Kandidaten (Schwerpunkt, MinCircle, Hough, Abrisskante) eines Schusses.
 
---- 👁️ DIE 5 ANSICHTEN (Rechtes Bild) ---
-1) Diff-Bild: Das frisch isolierte Loch (ohne alte Treffer).
-2) Diff-Gesamt: Die "Schweizer Käse" Maske (Alle Löcher übereinander).
-3) Überlagerung: Kamerabild gemixt mit der Maske.
-4) Raw-Diff: Die ungeschminkte Wahrheit VOR der Filterung.
-5) Rohes Bild: Das reine Kamerabild aus dem ZIP.
+--- 👁️ DIE 7 ANSICHTEN (Rechte Bildhälfte) ---
+1) Diff-Bild: Das frisch isolierte Loch (ohne alte Treffer; inkl. Subpixel-Overlay bei detail_export_aktiv).
+2) Diff-Gesamt: Die "Schweizer Käse"-Maske (alle bisherigen Löcher übereinander; inkl. Subpixel-Overlay).
+3) Überlagerung: Referenzbild gemixt mit Diff-Bild und Maske.
+4) Raw-Diff: Die ungeschminkte Wahrheit VOR der Filterung (inkl. Morph-Zuwachs in Blau und Abrisskante in Grün).
+5) Rohes Bild (ausgerichtet): Das scharfe Originalbild, exakt um den Shift-Vektor ausgerichtet – Ringe, Treffer und Kalibrierpunkte sitzen hier pixelgenau deckungsgleich.
+6) Original (unverschoben): Das unberührte Rohbild zur Shift-Diagnose. Ein schneller A/B-Klick zwischen Ansicht 5 und 6 zeigt direkt den mechanischen Sprung der Scheibe.
+7) Engine-Brille (Blur+Norm): Zeigt exakt das vorverarbeitete Bild, das die Engine sieht (Gauß-Blur + 3-Kanal-Abgleich zur Referenz + Shift). Ideal, um die Wirkung von 'blur_kernel_size' und Licht-/Farbänderungen direkt zu prüfen.
+
+--- 🤝 KAMERA-KOPPLUNG (L ↔ R): DIAGNOSE & FEINABGLEICH ---
+Bei aktiver Kamera-Kopplung bietet das Labor zwei starke Werkzeuge:
+• Diagnose ("⚙️ Werkzeuge → 📊 Abweichungen vergleichen"): Wertet alle beidseitig erkannten Trefferpaare aus und berechnet die exakte relative Verdrehung (°), den Nullpunkt-Versatz (mm) sowie den Restfehler. Den gemeldeten Winkel kannst du direkt als 'kamera_kopplung_rotation' in die config.ini übernehmen.
+• Gekoppelte Kalibrierung ("⚙️ Werkzeuge → 📏 Kalibrierungs-Assistent"): Nutzt die gemittelten 2D-Koordinaten aller Trefferpaare statt manuellem 20-Punkte-Klicken.
+  Legende im Bild: 🟡 Gelb = Ist-Treffer (diese Kamera) | 🔴 Rot = Soll-Ziel (L/R-Mittelwert).
 
 --- 🎬 MATCH-VIDEO FÜR WHATSAPP (ZEITRAFFER) ---
 Du möchtest ein komplettes Match als kompaktes Video verschicken, bei dem die Pausen im Zeitraffer laufen und jeder Treffer in Echtzeit zu sehen ist?
@@ -192,66 +243,6 @@ Du möchtest ein komplettes Match als kompaktes Video verschicken, bei dem die P
 5. Export: Einfach auf "Video erstellen (FFmpeg)" klicken – die fertige, stark komprimierte MP4-Datei liegt direkt neben der Originalaufnahme.
 
 💡 Tipp: Falls ein Treffer im Video fehlt oder der Versatz bei alten Aufnahmen nicht passt, kannst du fehlende Stellen über "Lücken vorschlagen" ergänzen oder den Offset über die Videovorschau mit einem Klick neu ausrichten.
-
---- ⌛def process_and_display(self): ---
-Haupt-Pipeline des Labors für den Bildwechsel (Zeitreise) und die Analyse.
-
-Diese Funktion orchestriert den gesamten Labor-Ablauf, wenn der Nutzer
-im UI einen neuen Frame (Bild-Index) auswählt oder die Kamera wechselt.
-Sie simuliert den Zustand der Zielscheibe bis zum gewählten Frame ("Time-Travel")
-und bereitet alle Bildschichten (Layers) für den Renderer auf.
-
-Ablauf im Detail:
------------------
-1. Aufräumen & Setup:
-   - Stoppt den VAR-Modus (Subpixel-Analyse), falls aktiv.
-   - Synchronisiert die aktive Kamera (Links/Rechts) und leert alte Geister-Treffer.
-   - Berechnet einmalig den offiziellen Wettkampf-Radius in Pixeln (official_radius_px) 
-     aus der Config, um CPU-Zyklen beim Rendern zu sparen.
-     
-2. Sonderfall Frame 0 (Referenzbild):
-   - Ist der Index 0, wird keine Treffererkennung gestartet.
-   - Es werden lediglich die sauberen Referenzbilder und (falls vorhanden) 
-     eine kumulierte Startmaske (fortgesetztes Match) geladen.
-   - Die Anzeige der Treffer in der GUI wird auf "- keine -" gesetzt.
-   - Die Renderer-Pipeline wird direkt aufgerufen und die Funktion beendet.
-     
-3. Initialisierung der Analyse-Engine (Index > 0):
-   - Dummy-Instanzen für DateiManager und StateManager werden erzeugt.
-     Diese Dummy-Klassen fangen die Dateisystem-Aufrufe der Engine ab 
-     und lenken sie in den Arbeitsspeicher (RAM) um.
-   - Die echte 'TargetDetector'-Instanz wird gestartet und mit den Dummys gefüttert.
-   - Das Kalibrierungszentrum aus den Original-Metadaten wird wiederhergestellt.
-     
-4. Time-Travel Simulation (Zeitreise):
-   - Die Engine verarbeitet unsichtbar alle Bilder in chronologischer Reihenfolge
-     (Frame 1 bis Ziel-Frame), um die Schuss-Historie (kumulative Maske) korrekt 
-     aufzubauen.
-   - Für das aktuell sichtbare Ziel-Frame werden saubere Log-Ausgaben erzeugt
-     und alle gefundenen Treffer ('shots') mit der aktuellen Frame-Nummer gestempelt.
-     
-5. Visualisierung & GUI-Update:
-   - Die Scores der im Ziel-Frame neu erkannten Treffer werden formatiert 
-     und in die grüne Score-Box der GUI geschrieben.
-   - Diff-Bilder und Masken werden aus den Dummys extrahiert.
-   - Die Bild-Elemente werden für den Renderer vorbereitet (Layering):
-     * Layer 1 (Grün): Alte, bereits im Frame vorhandene Treffer.
-     * Layer 2 (Gelb): Original-Treffer aus der JSON (zur optischen Kontrolle, falls aktiv).
-     * Layer 3 (Rot): Der brandneu erkannte Treffer in diesem Frame (Fokus).
-     
-6. Matrix-Simulation & Farb-Bonus (Ansicht 4):
-   - Um Ansicht 4 (Raw-Filter) korrekt darstellen zu können, simuliert das Labor 
-     den Subtraktions- und Thresholding-Prozess der Engine nach.
-   - Falls der Farb-Bonus aktiviert ist, wird die euklidische Distanz 
-     im normalisierten RGB-Raum (Chrominanz) berechnet und der Multiplikator 
-     für das Rausch-Plateau angewendet.
-   - Die berechneten Matrizen ('raw_diff', 'thresh_raw', 'history_mask') werden
-     als 'last_'-Attribute gespeichert, damit der Renderer oder das Maus-Fadenkreuz 
-     (für Echtzeit-Werte) jederzeit darauf zugreifen können.
-     
-7. Abschluss:
-   - Aufruf von 'self.renderer.update_image_display()', um alle gesammelten
-     und vorbereiteten Daten auf das Canvas zu zeichnen.
 """
 
 # =========================================================================
@@ -263,57 +254,55 @@ class HelpWindow:
         self.root = root
         self.root.title("TargetVision DeLübs - Hilfe & Handbuch")
         self.root.geometry("850x650")
-        
+
         # Tabs erstellen
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        
+
         self.tab_erste_schritte = ttk.Frame(self.notebook)
-        self.tab_labor = ttk.Frame(self.notebook) # <--- NEU
+        self.tab_labor = ttk.Frame(self.notebook)
         self.tab_lexikon = ttk.Frame(self.notebook)
-        self.tab_datenstruktur = ttk.Frame(self.notebook) # <--- NEU
-        
+        self.tab_datenstruktur = ttk.Frame(self.notebook)
+
         self.notebook.add(self.tab_erste_schritte, text=" 📖 Erste Schritte ")
-        self.notebook.add(self.tab_labor, text=" 🔬 Das Labor ") # <--- NEU
+        self.notebook.add(self.tab_labor, text=" 🔬 Das Labor ")
         self.notebook.add(self.tab_lexikon, text=" ⚙️ Parameter-Lexikon ")
         self.notebook.add(self.tab_datenstruktur, text=" 📁 Dateien & Ordner ")
-        
+
         self.build_erste_schritte()
-        self.build_labor() # <--- NEU
+        self.build_labor()
         self.build_lexikon()
         self.build_datenstruktur()
-        
+
     def build_erste_schritte(self):
-        # ---> FIX: Frame und Scrollbar für das Textfeld <---
         frame = tk.Frame(self.tab_erste_schritte)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        
+
         scrollbar = ttk.Scrollbar(frame, orient="vertical")
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
+
         txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#f9f9f9", yscrollcommand=scrollbar.set)
         txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=txt.yview)
-        
+
         txt.insert(tk.END, ERSTE_SCHRITTE_TEXT)
-        txt.config(state=tk.DISABLED) # Nur lesen!
-    
+        txt.config(state=tk.DISABLED)
+
     def build_labor(self):
         frame = tk.Frame(self.tab_labor)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        
+
         scrollbar = ttk.Scrollbar(frame, orient="vertical")
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
+
         txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#f9f9f9", yscrollcommand=scrollbar.set)
         txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=txt.yview)
-        
+
         txt.insert(tk.END, LABOR_TEXT)
         txt.config(state=tk.DISABLED)
-    
+
     def build_lexikon(self):
-        # Scrollbarer Bereich für das Lexikon
         canvas = tk.Canvas(self.tab_lexikon, borderwidth=0, highlightthickness=0)
         scrollbar = ttk.Scrollbar(self.tab_lexikon, orient="vertical", command=canvas.yview)
         scrollable_frame = tk.Frame(canvas)
@@ -325,24 +314,19 @@ class HelpWindow:
 
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5, pady=5)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        # ---> NEU: Wir nutzen ein Grid (Tabelle) für perfekte Ausrichtung! <---
-        tk.Label(scrollable_frame, text="Erklärung der wichtigsten Einstellungs-Werte:", 
+
+        tk.Label(scrollable_frame, text="Erklärung aller Einstellungs-Parameter:",
                  font=("Arial", 12, "bold")).grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=(10, 15), padx=10)
-        
-        # Spalte 1 (die Erklärungen) darf sich ausdehnen
+
         scrollable_frame.grid_columnconfigure(1, weight=1)
-        
+
         for i, (key, description) in enumerate(PARAMETER_LEXIKON.items(), start=1):
-            # Spalte 0: Der Parameter-Name
             lbl_key = tk.Label(scrollable_frame, text=key, font=("Consolas", 11, "bold"), fg="#2980b9", anchor=tk.NW)
             lbl_key.grid(row=i, column=0, sticky=tk.NW, padx=(10, 15), pady=8)
-            
-            # Spalte 1: Die Erklärung
+
             lbl_desc = tk.Label(scrollable_frame, text=description, font=("Arial", 10), justify=tk.LEFT, wraplength=450, anchor=tk.NW)
             lbl_desc.grid(row=i, column=1, sticky=tk.NW, padx=(0, 10), pady=8)
 
-        # ---> Globales Mausrad-Scrolling (Rekursives Binding) <---
         def _on_mousewheel(event):
             if event.num == 4 or getattr(event, 'delta', 0) > 0:
                 canvas.yview_scroll(-1, "units")
@@ -355,22 +339,23 @@ class HelpWindow:
             widget.bind("<Button-5>", _on_mousewheel)
             for child in widget.winfo_children():
                 _bind_scroll_recursive(child)
-                
+
         _bind_scroll_recursive(self.tab_lexikon)
 
     def build_datenstruktur(self):
         frame = tk.Frame(self.tab_datenstruktur)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        
+
         scrollbar = ttk.Scrollbar(frame, orient="vertical")
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
+
         txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#fdfdfd", yscrollcommand=scrollbar.set)
         txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=txt.yview)
-        
+
         txt.insert(tk.END, DATENSTRUKTUR_TEXT)
-        txt.config(state=tk.DISABLED) # Nur lesen!
+        txt.config(state=tk.DISABLED)
+
 
 if __name__ == "__main__":
     root = tk.Tk()

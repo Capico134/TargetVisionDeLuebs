@@ -420,15 +420,16 @@ class LaborRenderer:
                             lens_cx=lens_cx, lens_cy=lens_cy, thickness=1, dashed=False, is_hit=True,
                             zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale, draw_center_dot=True, r_limit=r_limit_mm
                         )
-                elif shot.get('side') != side and shot.get('projected_pos'):
-                    px, py = shot['projected_pos']
-                    Helfer.draw_smart_ellipse(
-                        img=combined, center_x=px, center_y=py, radius_mm=kaliber_mm/2.0,
-                        color=(255, 255, 0), px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
-                        lens_cx=lens_cx, lens_cy=lens_cy, thickness=1, dashed=True, is_hit=True,
-                        zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale,
-                        draw_center_dot=True, r_limit=r_limit_mm
-                    )
+                elif shot.get('side') != side and shot.get('projected_pos') and shot.get('is_new_projected'):
+                    if blink_on:
+                        px, py = shot['projected_pos']
+                        Helfer.draw_smart_ellipse(
+                            img=combined, center_x=px, center_y=py, radius_mm=kaliber_mm/2.0,
+                            color=(255, 255, 0), px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
+                            lens_cx=lens_cx, lens_cy=lens_cy, thickness=1, dashed=True, is_hit=True,
+                            zoom_params=zoom_p_render, scale_x=self.app.current_scale, scale_y=self.app.current_scale,
+                            draw_center_dot=True, r_limit=r_limit_mm
+                        )
         hl = getattr(self.app, 'highlighted_shot', None)
         if hl is not None and time.time() - hl['time'] < 5.0:
             hx, hy = hl['pos']

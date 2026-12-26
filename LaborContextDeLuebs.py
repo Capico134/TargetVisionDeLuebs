@@ -283,13 +283,15 @@ class LaborContext:
             timeline_files = side_origs
             run_target_idx = target_idx
 
-        # Pro-Seite Frame-Nummer vorab zuordnen (deterministisch auch nach Cache-Sprüngen)
+        # Pro-Seite Frame-Nummer & Vorgänger-Index vorab zuordnen (deterministisch auch nach Cache-Sprüngen)
         side_counts = {'left': 0, 'right': 0}
+        last_side_idx = {'left': -1, 'right': -1}
         timeline_meta = []
-        for fname in timeline_files:
+        for idx, fname in enumerate(timeline_files):
             f_side = ('left' if 'left' in fname else 'right') if coupled else side
             side_counts[f_side] += 1
-            timeline_meta.append((fname, f_side, side_counts[f_side]))
+            timeline_meta.append((fname, f_side, side_counts[f_side], last_side_idx[f_side]))
+            last_side_idx[f_side] = idx
 
         # =========================================================================
         # ---> DIE ZEITMASCHINE (LAZY CACHE SEARCH) <---
@@ -315,6 +317,7 @@ class LaborContext:
             d_sm.shots = copy.deepcopy(cached_ctx.shots)
             for s in d_sm.shots:
                 s.pop('projected_pos', None)
+                s.pop('is_new_projected', None)
 
             for s in active_sides:
                 state_s = d_sm.state_left if s == 'left' else d_sm.state_right
@@ -332,7 +335,7 @@ class LaborContext:
 
         # 6. Gemeinsame Replay-Schleife
         for i in range(start_idx, run_target_idx + 1):
-            fname, f_side, f_num = timeline_meta[i]
+            fname, f_side, f_num, prev_same_side_idx = timeline_meta[i]
             temp_state = d_sm.state_left if f_side == 'left' else d_sm.state_right
             if f_side not in ref_imgs or temp_state is None:
                 continue
@@ -376,6 +379,7 @@ class LaborContext:
 
             for j in range(shots_before, shots_after):
                 d_sm.shots[j]['labor_frame_num'] = f_num
+                d_sm.shots[j]['labor_global_idx'] = i
 
             dx, dy = detector.last_shift.get(f_side, (0, 0))
             live_img = detector._shift_image_exact(img, dx, dy) if (dx != 0 or dy != 0) else img.copy()
@@ -399,6 +403,7 @@ class LaborContext:
                         proj = d_sm.project_point(s['side'], s['pos'][0], s['pos'][1], f_side)
                         if proj is not None:
                             s['projected_pos'] = proj
+                            s['is_new_projected'] = (s.get('labor_global_idx', -1) > prev_same_side_idx)
 
             raw_diff = thresh_raw = color_dist = color_multiplier = None
             
@@ -594,12 +599,22 @@ class LaborContext:
             
             for idx in range(shots_before, shots_after):
                 d_sm.shots[idx]['frame_num'] = curr_frame_num
+                d_sm.shots[idx]['global_num'] = idx + 1
 
         txt.delete(1.0, tk.END)
         txt.insert(tk.END, f"VERGLEICH: KOMPLETTES MATCH (Aktuelle Slider-Werte vs. Original-JSON)\n")
         txt.insert(tk.END, "="*85 + "\n")
 
         decimals = d_config.getint('Zielscheibe', 'ringwertung_nachkommastellen', fallback=1)
+        
+        coupled_now = d_config.getboolean('Zielscheibe', 'kamera_kopplung', fallback=False)
+        coupled_orig = bool(app.original_match_data.get('metadata', {}).get('kamera_kopplung', False))
+        orig_global_num = {}
+        g_nr = 0
+        for s in app.original_match_data.get("timeline", []):
+            if not s.get('is_historical', False):
+                g_nr += 1
+                orig_global_num[id(s)] = g_nr
 
         def build_side_comparison(side_name, side_char):
             cal_r = detector.get_caliber_radius(side_name) 
@@ -654,8 +669,12 @@ class LaborContext:
                     o_score_str = f"{orig_score:.4f}".rstrip('0')
                     if o_score_str.endswith('.'): o_score_str += "0" 
                     
-                    orig_str = f"O:{orig_idx+1:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
-                    curr_str = f"N:{curr_idx+1:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    #orig_str = f"O:{orig_idx+1:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
+                    #curr_str = f"N:{curr_idx+1:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    o_nr = orig_global_num.get(id(orig), orig_idx + 1) if coupled_orig else (orig_idx + 1)
+                    c_nr = curr.get('global_num', curr_idx + 1) if coupled_now else (curr_idx + 1)
+                    orig_str = f"O:{o_nr:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
+                    curr_str = f"N:{c_nr:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
                     
                     f_num = curr.get('frame_num', 0)
                     curr_method = curr.get('winner_method', 'Std')
@@ -677,7 +696,14 @@ class LaborContext:
                     o_score_str = f"{orig_score:.4f}".rstrip('0')
                     if o_score_str.endswith('.'): o_score_str += "0"
                         
-                    orig_str = f"O:{orig_idx+1:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
+                    #orig_str = f"O:{orig_idx+1:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
+                    
+                    o_nr = orig_global_num.get(id(orig), orig_idx + 1) if coupled_orig else (orig_idx + 1)
+                    #c_nr = curr.get('global_num', curr_idx + 1) if coupled_now else (curr_idx + 1)
+                    orig_str = f"O:{o_nr:02d}{edit_marker} {ox:>5.1f},{oy:>5.1f} ({o_score_str})"
+                    #curr_str = f"N:{c_nr:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    
+                    
                     orig_cv = orig.get('cv_score', 0.0)
                     orig_method = orig.get('winner_method', 'Unbekannt')
                     
@@ -687,7 +713,11 @@ class LaborContext:
                     curr = curr_shots[curr_idx]
                     cx, cy = float(curr['pos'][0]), float(curr['pos'][1])
                     curr_score = float(curr.get('score', 0.0))
-                    curr_str = f"N:{curr_idx+1:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    #curr_str = f"N:{curr_idx+1:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    
+                    c_nr = curr.get('global_num', curr_idx + 1) if coupled_now else (curr_idx + 1)
+                    curr_str = f"N:{c_nr:02d}  {cx:>5.1f},{cy:>5.1f} ({curr_score:.{decimals}f})"
+                    
                     curr_cv = curr.get('cv_score', 0.0)
                     f_num = curr.get('frame_num', 0)
                     curr_method = curr.get('winner_method', 'Std')
