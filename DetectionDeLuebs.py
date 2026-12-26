@@ -33,6 +33,7 @@ class TargetDetector:
         # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
         # Speichert den zuletzt angewendeten Verschiebungsvektor (dx, dy) je Seite
         self.last_shift = {'left': (0, 0), 'right': (0, 0)}
+        self.last_shift_subpixel = {'left': (0.0, 0.0), 'right': (0.0, 0.0)}
         # Speichert das allererste Bild, das erstmalig Treffer enthielt (0,0 Referenz)
         self.first_hit_frame = {'left': None, 'right': None}
         # --------------------------------------------------
@@ -175,6 +176,7 @@ class TargetDetector:
 
         applied_shift = (0, 0)
         if self.verschiebungskorrektur:
+            self.last_shift_subpixel[side] = (0.0, 0.0)
             current_normalized, applied_shift = self.align_frame_by_shots(
                 reference_bgr, current_normalized, side
             )
@@ -516,27 +518,27 @@ class TargetDetector:
         # Bei matschigen Analogbildern oder fehlendem schwarzen Spiegel bricht er ein.
         CONFIDENCE_THRESHOLD = 0.04 
         
-        if response >= CONFIDENCE_THRESHOLD:  # <--- BLEIBT SO
-            # 1. Bild ist scharf & kontrastreich genug -> Grobe Korrektur anwenden!
-            coarse_dx = int(round(-dx_c))
-            coarse_dy = int(round(-dy_c))
+        if response >= CONFIDENCE_THRESHOLD:
+            exact_dx = float(-dx_c)
+            exact_dy = float(-dy_c)
 
             # Ausreißer-Schutz bei unsicherer/mittlerer Korrelation begrenzen
             if response < 0.35:
-                max_coarse = 40
-                coarse_dx = max(-max_coarse, min(max_coarse, coarse_dx))
-                coarse_dy = max(-max_coarse, min(max_coarse, coarse_dy))
-            
-            # Rausch-Filter für Grob-Shift: Nur bei echten Sprüngen (> 1px)  # <--- BLEIBT SO
-            if abs(coarse_dx) < 2 and abs(coarse_dy) < 2:
-                coarse_dx, coarse_dy = 0, 0
-                
-            fine_search_radius = 5  # Die Mikro-Leine (Wir liegen grob ja schon perfekt)
-            self.log(side, f"🔎 Grob-Ausrichtung (Sicherheit {response*100:.1f}%): Shift X:{coarse_dx:+d}, Y:{coarse_dy:+d}")
+                max_coarse = 40.0
+                exact_dx = max(-max_coarse, min(max_coarse, exact_dx))
+                exact_dy = max(-max_coarse, min(max_coarse, exact_dy))
+
+            coarse_dx = int(round(exact_dx))
+            coarse_dy = int(round(exact_dy))
+            sub_dx = exact_dx - coarse_dx
+            sub_dy = exact_dy - coarse_dy
+
+            fine_search_radius = 5
+            self.log(side, f"🔎 Grob-Ausrichtung (Sicherheit {response*100:.1f}%): Shift X:{coarse_dx:+d} ({sub_dx:+.2f}), Y:{coarse_dy:+d} ({sub_dy:+.2f})")
         else:
-            # 2. Bild ist zu "matschig" oder kontextarm (Analog / 50m) -> Grob-Shift ignorieren!
             coarse_dx, coarse_dy = 0, 0
-            fine_search_radius = 35  # Große Leine (50m Löcher liegen weit auseinander)
+            sub_dx, sub_dy = 0.0, 0.0
+            fine_search_radius = 35
             self.log(side, f"⚠️ Grob-Ausrichtung unsicher (Sicherheit {response*100:.1f}% < {CONFIDENCE_THRESHOLD*100:.1f}%). Nutze erweiterten Suchradius ({fine_search_radius}px).")
 
         # Bild grob vorschieben (passiert nur, wenn Konfidenz hoch genug war)
@@ -544,7 +546,11 @@ class TargetDetector:
 
         # Wenn noch gar keine Treffer da sind, bleibt es bei der Grob-Korrektur!
         if not prev_shots:
+        
+        # Test: Bei hoher Grob-Sicherheit (>= 40%) Stufe 2 überspringen und reinen Subpixel-Shift nutzen
+        #if not prev_shots or response >= 0.40:
             self.last_shift[side] = (coarse_dx, coarse_dy)
+            self.last_shift_subpixel[side] = (sub_dx, sub_dy)
             if self.first_hit_frame.get(side) is None:
                 self.first_hit_frame[side] = coarse_shifted.copy()
             return coarse_shifted, (coarse_dx, coarse_dy)
@@ -607,6 +613,7 @@ class TargetDetector:
 
         if total_template_pixels <= 0 or x_max_all <= x_min_all or y_max_all <= y_min_all:
             self.last_shift[side] = (coarse_dx, coarse_dy)
+            self.last_shift_subpixel[side] = (sub_dx, sub_dy)
             return coarse_shifted, (coarse_dx, coarse_dy)
 
         # Schnelle 2D-Korrelation im winzigen Suchfenster (CCOEFF_NORMED ignoriert Scheiben-Schlieren!)
@@ -617,6 +624,7 @@ class TargetDetector:
 
         if t_x2 <= t_x1 or t_y2 <= t_y1:
             self.last_shift[side] = (coarse_dx, coarse_dy)
+            self.last_shift_subpixel[side] = (sub_dx, sub_dy)
             return coarse_shifted, (coarse_dx, coarse_dy)
 
         template_crop = (target_mask[t_y1:t_y2, t_x1:t_x2]).astype(np.float32)
@@ -714,7 +722,11 @@ class TargetDetector:
             best_dx=total_dx, best_dy=total_dy, cov_zero=cov_zero, cov_best=cov_best
         )
 
-        self.last_shift[side] = (total_dx, total_dy)
+        # Subpixel-Rest nur auf Achsen übernehmen, auf denen Stufe 2 nicht nachgeschoben hat
+        self.last_shift_subpixel[side] = (
+            sub_dx if best_dx == 0 else 0.0,
+            sub_dy if best_dy == 0 else 0.0
+        )
         return final_shifted, (total_dx, total_dy)
     # =========================================================================
 
@@ -1057,11 +1069,13 @@ class TargetDetector:
             self.ref_left = bgr_blur
             # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
             self.last_shift['left'] = (0, 0)
+            self.last_shift_subpixel['left'] = (0.0, 0.0)
             self.first_hit_frame['left'] = None
         else: 
             self.ref_right = bgr_blur
             # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
             self.last_shift['right'] = (0, 0)
+            self.last_shift_subpixel['right'] = (0.0, 0.0)
             self.first_hit_frame['right'] = None
         self.save_debug_image(f"referenz_{side}", frame)
         feedback = None
@@ -1758,6 +1772,13 @@ class TargetDetector:
                 # =========================================================================
                 # =========================================================================
                 
+                # Subpixel-Rest der Verschiebungskorrektur auf die Trefferkoordinate addieren
+                sub_dx, sub_dy = self.last_shift_subpixel.get(side, (0.0, 0.0))
+                cx += sub_dx
+                cy += sub_dy
+                
+                
+                
                 # Doppelzählungs-Schutz (Getrennt nach Historie und aktueller Frame-Schleife)
                 is_new = True
                 
@@ -1855,7 +1876,8 @@ class TargetDetector:
                     _, mec_radius = cv2.minEnclosingCircle(cnt)
                     mec_radius += 0.5+0.2071 # <--- FIX !!FIXXX!!
                     new_shots_found_this_frame.append({
-                        'cx': winner['cx'], 'cy': winner['cy'], 'area': area, 'score': winner['score'],
+                        #'cx': winner['cx'], 'cy': winner['cy'], 'area': area, 'score': winner['score'],
+                        'cx': cx, 'cy': cy, 'area': area, 'score': winner['score'],
                         'winner_method': winner['name'],
                         'mec_radius': mec_radius,
                         'cal_radius': float(current_caliber_radius),
@@ -1875,7 +1897,8 @@ class TargetDetector:
                     prefix_loch_padded = f"{prefix_loch:-<60}"
                     left_part = f"{prefix_loch_padded}| Fläche: {area_str}px "
                     padded_left = f"{left_part:-<87}"
-                    ziel_right = f" - Ziel X:{winner['cx']:>6.2f} Y:{winner['cy']:>6.2f} -> Score: {final_shot_score:>5.1f} | Flächen-Ratio: {winner['cov_new']:>5.1f}% 🎯"
+                    #ziel_right = f" - Ziel X:{winner['cx']:>6.2f} Y:{winner['cy']:>6.2f} -> Score: {final_shot_score:>5.1f} | Flächen-Ratio: {winner['cov_new']:>5.1f}% 🎯"
+                    ziel_right = f" - Ziel X:{cx:>6.2f} Y:{cy:>6.2f} -> Score: {final_shot_score:>5.1f} | Flächen-Ratio: {winner['cov_new']:>5.1f}% 🎯"
                     self.log(side, f"{padded_left}{ziel_right}")
                     self.log(side, "------------------------------------------------------------")
                     
@@ -1947,8 +1970,11 @@ class TargetDetector:
                     cv_score_str = f"{shot.get('cv_score', 0.0):>5.1f}"
                     
                     # Die Methode wird mit <36 auf eine feste Breite gezwungen
+                    #ziel_right = f" - Ziel X:{shot['cx']:>6.2f} Y:{shot['cy']:>6.2f} -> Score: {cv_score_str} | {winner_method:<36} | MEC-Ø: {durchmesser_mm:>5.2f}mm 💥"
+                    #ziel_right = f" - Ziel X:{cx:>6.2f} Y:{cy:>6.2f} -> Score: {final_shot_score:>5.1f} | Flächen-Ratio: {winner['cov_new']:>5.1f}% 🎯"
+                    # Die Methode wird mit <36 auf eine feste Breite gezwungen
                     ziel_right = f" - Ziel X:{shot['cx']:>6.2f} Y:{shot['cy']:>6.2f} -> Score: {cv_score_str} | {winner_method:<36} | MEC-Ø: {durchmesser_mm:>5.2f}mm 💥"
-                    
+
                     self.log(side, f"{padded_left}{ziel_right}")
 
                     #if self.farb_bonus_aktiv:
