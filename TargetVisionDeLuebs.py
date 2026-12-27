@@ -19,6 +19,7 @@ from CameraDeLuebs import AsyncCamera # <--- NEU!
 from TargetVisionCapture import TargetVisionCapture  # <--- NEU: Unser Capture/Stream-Modul
 
 class TargetTracker:
+    CALIB_FEEDBACK_DURATION = 6.0  # Sekunden für Referenzbild + grüne Orientierungsringe beim Justieren
     @property
     def is_recording(self): return getattr(self, 'capture', None) and self.capture.is_recording
     @property
@@ -1005,6 +1006,13 @@ class TargetTracker:
             active_fb = self.calib_feedback_left
             dx, dy = wasd_map[key]
 
+        # Blindflug-Schutz: In der Einzel-Ansicht darf nur die gerade sichtbare Seite justiert werden
+        if active_side and getattr(self.renderer, 'single_view_active', False) and self.nutze_kamera_links and self.nutze_kamera_rechts:
+            visible_side = self.renderer._get_single_view_side()
+            if active_side != visible_side:
+                self.log("SYSTEM", f"ℹ️ Einzel-Ansicht zeigt {visible_side.upper()} – Justierung für {active_side.upper()} gesperrt.", True)
+                return False
+
         if active_side and active_fb:
             new_x = round(active_fb['cx'] + dx, 3)
             new_y = round(active_fb['cy'] + dy, 3)
@@ -1013,7 +1021,7 @@ class TargetTracker:
 
             active_fb['cx'] = new_x
             active_fb['cy'] = new_y
-            active_fb['time'] = time.time()  # Weckt die 15s-Orientierungsringe sofort wieder auf
+            active_fb['time'] = time.time()  # Weckt Referenzbild + grüne Ringe sofort wieder auf
 
             for shot in self.sm.shots:
                 if shot['side'] == active_side:
@@ -1964,6 +1972,24 @@ class TargetTracker:
                     disp_l = frame_l
                 elif self.active_relay_side == 'left' and frame_r is not None:
                     disp_r = frame_r
+
+            # Variante B: Während Zentrum-Feinjustierung / Referenz-Check (CALIB_FEEDBACK_DURATION)
+            # direkt das gespeicherte Referenzbild zeigen (ruhig & unabhängig von Scheibenfahrt/Shift).
+            now_calib = time.time()
+            if (
+                self.calib_feedback_left
+                and (now_calib - self.calib_feedback_left['time'] < self.CALIB_FEEDBACK_DURATION)
+                and self.detector.ref_left is not None
+                and not self.renderer.zoom_animation.get('left')
+            ):
+                disp_l = self.detector.ref_left
+            if (
+                self.calib_feedback_right
+                and (now_calib - self.calib_feedback_right['time'] < self.CALIB_FEEDBACK_DURATION)
+                and self.detector.ref_right is not None
+                and not self.renderer.zoom_animation.get('right')
+            ):
+                disp_r = self.detector.ref_right
 
             self.last_rendered_frame = self.renderer.update_gui(disp_l, disp_r, blink_state)
             

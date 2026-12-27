@@ -41,9 +41,12 @@ Für echte Wettkampf-Präzision mit Zehntelwertung (z. B. 10.9) rechnet das Syst
 - Klicke die geforderten 20 Ring-Punkte an (oder lade eine gespeicherte 20-Punkte-JSON). Bei aktiver Kamera-Kopplung (L ↔ R) steht dir zusätzlich der gekoppelte Feinabgleich über reale Trefferpaare zur Verfügung.
 - Das System berechnet vollautomatisch Linsenzentrum, Skalierung (X/Y) und Verzerrung (r²/r⁴). Klicke danach in der Werkbank auf "✅ Schließen & Übernehmen".
 
-💡 PRO-TIPP: Zentrum setzen (Pixelgenau per Tastatur!)
-Wenn der Nullpunkt leicht verschoben ist, klicke im Live-Bild auf "Zentrum" und klicke grob in die Mitte der Zielscheibe. Es erscheinen für 15 Sekunden grüne, gestrichelte Orientierungskreise.
-Nutze in diesen 15 Sekunden die Pfeiltasten (oder W, A, S, D), um das Zentrum – und damit die Ringwertung aller bisherigen Schüsse – Pixel für Pixel exakt an die echte Papierscheibe heranzurücken!
+💡 PRO-TIPP: Zentrum feinjustieren (Jederzeit per Tastatur!)
+Die Feinjustierung des Nullpunkts ist im Live-System jederzeit aktiv – ganz ohne Zeitdruck:
+- W, A, S, D: Verschiebt das Zentrum von Kamera Links in feinen 0,2-Pixel-Schritten.
+- Pfeiltasten: Verschiebt das Zentrum von Kamera Rechts in feinen 0,2-Pixel-Schritten.
+Sobald du eine Taste drückst (oder nach einem Reset), blendet das System für 6 Sekunden automatisch das gespeicherte Referenzbild samt grüner Orientierungskreise ein. So kannst du das Zentrum entspannt und exakt ausrichten – selbst wenn die Scheibe gerade wegfährt – und siehst gleichzeitig, ob das Referenzbild sauber sitzt. Die Ringwertung aller bisherigen Schüsse wird sofort live neu berechnet.
+Für ein grobes Neusetzen per Mausklick nutze weiterhin den Button "Zentrum". In der Einzel-Ansicht ist zum Schutz vor versehentlichem Verstellen immer nur die gerade sichtbare Kamera per Tastatur steuerbar.
 
 7. Schüsse werden nicht richtig erkannt?
 Öffne im Live-System "Labor & Einstellungen". Die Kamera pausiert und du kannst in der rechten Seitenleiste live mit den Reglern testen (z. B. "hit_tolerance" verringern, um empfindlicher zu werden). Mit "✅ Einstellungen speichern" übernimmt das Live-System die neuen Werte sofort.

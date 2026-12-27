@@ -730,10 +730,13 @@ class TargetVisionRenderer:
                     is_hit=True, zoom_params=zoom_params[side],
                     scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
                 )
-            # 2. CALIBRATION FEEDBACK (15s Ansicht)
+            # 2. CALIBRATION FEEDBACK (Zentrum-Justierung & Referenz-Check)
             feedback = self.tracker.calib_feedback_left if side == 'left' else self.tracker.calib_feedback_right
+            calib_dur = getattr(self.tracker, 'CALIB_FEEDBACK_DURATION', 6.0)
             
-            if feedback and (current_time - feedback['time'] < 15.0):
+            if feedback and (current_time - feedback['time'] < calib_dur):
+            
+            #if feedback and (current_time - feedback['time'] < 15.0):
                 lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
                 lens_draw_cy = int(round((lens_cy * z + oy) * self.scale_y))
                 marker_color = (0, 255, 255)
