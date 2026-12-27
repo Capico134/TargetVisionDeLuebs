@@ -39,35 +39,29 @@ class Kalibrator:
             and bool(getattr(self.app, 'orig_files', None))
         )
 
-        if is_coupled:
-            source_mode = self._ask_calibration_source()
-            if source_mode == "CANCEL":
+        source_mode = self._ask_calibration_source(is_coupled=is_coupled)
+        if source_mode == "CANCEL":
+            return
+        if source_mode == "COUPLED":
+            side = self.app.active_camera_var.get()
+            self.app.print_log("KALIB", f"🤝 Ermittle gekoppelte Trefferpaare für Kamera {side.upper()}...", show_gui=True)
+            self.app.root.update()
+            pairs = self._collect_coupled_calib_points(side)
+            if len(pairs) < 4:
+                messagebox.showwarning(
+                    "Zu wenige Trefferpaare",
+                    f"Es wurden nur {len(pairs)} beidseitig erkannte Treffer gefunden.\n"
+                    "Für den gekoppelten Feinabgleich werden mindestens 4 Paare benötigt."
+                )
                 return
-            if source_mode == "COUPLED":
-                side = self.app.active_camera_var.get()
-                self.app.print_log("KALIB", f"🤝 Ermittle gekoppelte Trefferpaare für Kamera {side.upper()}...", show_gui=True)
-                self.app.root.update()
-                pairs = self._collect_coupled_calib_points(side)
-                if len(pairs) < 4:
-                    messagebox.showwarning(
-                        "Zu wenige Trefferpaare",
-                        f"Es wurden nur {len(pairs)} beidseitig erkannte Treffer gefunden.\n"
-                        "Für den gekoppelten Feinabgleich werden mindestens 4 Paare benötigt."
-                    )
-                    return
-                self.coupled_calib_data = pairs
-                self.app.coupled_calib_data = pairs
-                self.app.calib_mode_active = True
-                self.app.calib_points = [p['px'] for p in pairs]
-                self.app.print_log("KALIB", f"✅ {len(pairs)} gekoppelte Trefferpaare geladen -> öffne Werkbank.", show_gui=True)
-                self.finish_calibration()
-                return
-            load_existing = (source_mode == "JSON")
-        else:
-            load_existing = messagebox.askyesno(
-                "Klicks importieren",
-                "Möchtest du eine gespeicherte 20-Punkte-Liste laden, um das manuelle Klicken zu überspringen?"
-            )
+            self.coupled_calib_data = pairs
+            self.app.coupled_calib_data = pairs
+            self.app.calib_mode_active = True
+            self.app.calib_points = [p['px'] for p in pairs]
+            self.app.print_log("KALIB", f"✅ {len(pairs)} gekoppelte Trefferpaare geladen -> öffne Werkbank.", show_gui=True)
+            self.finish_calibration()
+            return
+        load_existing = (source_mode == "JSON")
             
         if load_existing:
             filepath = filedialog.askopenfilename(title="Kalibrierung laden", filetypes=[("JSON", "*.json")])
@@ -181,8 +175,8 @@ class Kalibrator:
             
         self.update_calibration_instruction()
 
-    def _ask_calibration_source(self):
-        """Zeigt bei aktiver Kamera-Kopplung die 3-Wege-Auswahl (Manuell / JSON / Gekoppelt)."""
+    def _ask_calibration_source(self, is_coupled=False):
+        """Zeigt die Auswahl der Kalibrierungs-Quelle (mit oder ohne Kamera-Kopplung)."""
         choice = tk.StringVar(value="CANCEL")
         dlg = tk.Toplevel(self.app.root)
         dlg.title("Kalibrierungs-Quelle wählen")
@@ -191,9 +185,14 @@ class Kalibrator:
         dlg.grab_set()
         dlg.focus_force()
 
+        header_text = (
+            "Kamera-Kopplung ist aktiv.\nWelche Datenbasis möchtest du für die Werkbank nutzen?"
+            if is_coupled
+            else "Welche Datenbasis möchtest du für die Kalibrierung nutzen?"
+        )
         tk.Label(
             dlg,
-            text="Kamera-Kopplung ist aktiv.\nWelche Datenbasis möchtest du für die Werkbank nutzen?",
+            text=header_text,
             font=("Arial", 10, "bold"),
             justify="center",
             padx=20, pady=15
@@ -203,9 +202,10 @@ class Kalibrator:
             choice.set(val)
             dlg.destroy()
 
-        btn_cfg = {"font": ("Arial", 10, "bold"), "width": 40, "pady": 6}
-        tk.Button(dlg, text="🤝 Gekoppelte Trefferpaare (L ↔ R) aus diesem Match", bg="#27ae60", fg="white",
-                  command=lambda: pick("COUPLED"), **btn_cfg).pack(padx=20, pady=4)
+        btn_cfg = {"font": ("Arial", 10, "bold"), "width": 45, "pady": 6}
+        if is_coupled:
+            tk.Button(dlg, text="🤝 Gekoppelte Trefferpaare (L ↔ R) aus diesem Match", bg="#27ae60", fg="white",
+                      command=lambda: pick("COUPLED"), **btn_cfg).pack(padx=20, pady=4)
         tk.Button(dlg, text="📂 Gespeicherte 20-Punkte-JSON laden", bg="#3498db", fg="white",
                   command=lambda: pick("JSON"), **btn_cfg).pack(padx=20, pady=4)
         tk.Button(dlg, text="🎯 Manuell klicken (20 Ring-Punkte)", bg="#8e44ad", fg="white",

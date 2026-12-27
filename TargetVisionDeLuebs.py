@@ -277,9 +277,13 @@ class TargetTracker:
         base_l, res_l, off_l, move_l = self._split_source_and_filters(raw_l_str)
         base_r, res_r, off_r, move_r = self._split_source_and_filters(raw_r_str)
 
+        #self.is_shared_relay_source = bool(
+        #    self.nutze_kamera_links and self.nutze_kamera_rechts
+        #    and getattr(self.sm, 'kamera_kopplung', False)
+        #    and str(base_l).lower() == str(base_r).lower()
+        #)
         self.is_shared_relay_source = bool(
             self.nutze_kamera_links and self.nutze_kamera_rechts
-            and getattr(self.sm, 'kamera_kopplung', False)
             and str(base_l).lower() == str(base_r).lower()
         )
         self.relay_filters = {'left': (res_l, off_l), 'right': (res_r, off_r)}
@@ -1885,6 +1889,30 @@ class TargetTracker:
             # NACHHER:
             disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
             disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+
+            # =========================================================================
+            # RELAIS-MODUS (2x gleiche Quelle) – Live-Vorschau im Split-View:
+            # - Standard (True): Bei Fahrt bleibt die aktive Seite eingefroren, die
+            #   wartende Gegenseite zeigt sofort live den Stream (ohne Freeze-Puffer zu überschreiben).
+            # - Ruhig (False, wie Einzel-Ansicht): Beide Seiten bleiben eingefroren, bis
+            #   die Relais-Weiche (phaseCorrelate) die neue Seite sicher erkannt hat.
+            #   -> Zum Aktivieren einfach die folgende Zeile einkommentieren:
+            # =========================================================================
+            split_live_preview = True
+            # split_live_preview = False  # <--- Einkommentieren: Split-View schaltet erst nach sicherer Erkennung um
+
+            if (
+                split_live_preview
+                and getattr(self, 'is_shared_relay_source', False)
+                and self.sm.state_left
+                and self.sm.state_left.is_moving
+                and not getattr(self.renderer, 'single_view_active', False)
+            ):
+                if self.active_relay_side == 'right' and frame_l is not None:
+                    disp_l = frame_l
+                elif self.active_relay_side == 'left' and frame_r is not None:
+                    disp_r = frame_r
+
             self.last_rendered_frame = self.renderer.update_gui(disp_l, disp_r, blink_state)
             
             # ---> ELA: Stream und Video-Recorder mit einem einzigen Aufruf füttern <---

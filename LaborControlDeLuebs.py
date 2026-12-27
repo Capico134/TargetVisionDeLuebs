@@ -606,7 +606,8 @@ class LaborToolController:
         real_x = int(raw_x / self.app.current_scale)
         real_y = int(abs_y / self.app.current_scale)
 
-        radius = getattr(self.app, 'current_radius_px', 15)
+        #radius = getattr(self.app, 'current_radius_px', 15)
+        radius = getattr(self.app, 'official_radius_px', 15)
         best_shot = None
         best_dist = float('inf')
 

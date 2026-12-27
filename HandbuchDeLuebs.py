@@ -99,7 +99,13 @@ PARAMETER_LEXIKON = {
     "erkennungs_methode": "A = Umschließender Kreis (MEC), B = Schwerpunkt (CoG), C = Smart-Hybrid / Battle Royale (CoG + MEC + Hough-Kreise + Abrisskante). Methode C ist der stark empfohlene Standard.",
     "hit_tolerance": "Empfindlichkeit: Wie stark muss sich ein Pixel verändern (Referenz vs. Live), damit es als Loch zählt. Kleinere Werte = empfindlicher (erkennt auch blasse Löcher).",
     "min_hole_area": "Mindestfläche in Pixeln. Schützt vor winzigem Bildrauschen und leichten Kantenverschiebungen. Erst ab dieser Pixelanzahl wird eine Kontur als potenzieller Schuss geprüft.",
-    "caliber_durchmesser": "Erkennungs-Projektilmaß in Millimetern. Dient der Computer-Vision-Engine als Prüf-Durchmesser für Loch-Scores, Hough-Radien und Doppelzählungs-Schutz.",
+    "caliber_durchmesser": (
+        "Erkennungs-Projektilmaß in Millimetern für die Computer-Vision-Engine "
+        "(Loch-Scores, Hough-Radien, Abrisskanten-Peilung, Doppelzählungs-Schutz & Staffelstab-Fangradius).\n\n"
+        "Wichtig: Für die offizielle Ringwertung und die Trefferanzeige (bei 'ringwertung_aktiv = yes') "
+        "nutzt das System stattdessen 'kaliber_mm' aus der zielscheiben.json.\n"
+        "→ Vollständige Aufschlüsselung aller Ansichten: Handbuch → ⚡ Details für Power-User."
+    ),
     "discard_big_hits": "Massive Risse (größer als dieser Faktor × Kaliber-Radius) werden als Papierzerstörung gewertet, still maskiert und nicht als Treffer gezählt.",
     "hough_min_faktor": "Hough-Kreis-Begrenzung: Kleinstmöglicher Such-Radius in unsauberen Rissen (Faktor bezogen auf den lokalen Kaliber-Radius).",
     "hough_max_faktor": "Hough-Kreis-Begrenzung: Größtmöglicher Such-Radius in unsauberen Rissen (Faktor bezogen auf den lokalen Kaliber-Radius).",
@@ -245,6 +251,137 @@ Du möchtest ein komplettes Match als kompaktes Video verschicken, bei dem die P
 💡 Tipp: Falls ein Treffer im Video fehlt oder der Versatz bei alten Aufnahmen nicht passt, kannst du fehlende Stellen über "Lücken vorschlagen" ergänzen oder den Offset über die Videovorschau mit einem Klick neu ausrichten.
 """
 
+POWER_USER_TEXT = """⚡ Details für Power-User: Blick in den Maschinenraum
+
+Dieser Bereich richtet sich an alle, die ganz genau verstehen wollen, wie TargetVision intern rechnet, welche Weichen im Code greifen und warum sich bestimmte Anzeigen im Labor gezielt unterscheiden.
+
+========================================================================
+1. ZWEI KALIBER-WELTEN: 'caliber_durchmesser' vs. 'kaliber_mm'
+========================================================================
+In TargetVision gibt es bewusst zwei getrennte Kaliber-Werte:
+• 'caliber_durchmesser' (config.ini → [Erkennung]):
+  Das optische/visuelle Prüf-Maß für die Computer-Vision-Engine. In der Praxis stanzt ein 5,6-mm-KK-Geschoss im Papier (oder auf einem leicht weichgezeichneten Kamerabild) oft ein optisch kleineres oder minimal ausgefranstes Loch (z. B. 4,0–4,8 mm). Über 'caliber_durchmesser' passt du die Erkennung perfekt an das echte Erscheinungsbild deiner Scheibenpappe an, OHNE die sportliche Wettkampf-Wertung zu verfälschen!
+• 'kaliber_mm' (zielscheiben.json):
+  Das offizielle Sportordnungs-Kaliber der gewählten Zielscheibe (z. B. 4.5 mm für 10m Luftdruck, 5.6 mm für .22 lfb). Es dient der regelkonformen Außenkanten-Wertung und der maßstabsgetreuen Anzeige.
+
+Grundsatz (Die einfache Merkregel):
+Alles für Wertung & Anzeige nutzt das Sport-Kaliber ('kaliber_mm', bei ringwertung_aktiv = yes;
+sonst Fallback auf 'caliber_durchmesser'). Alles für die Engine-Berechnung nutzt 'caliber_durchmesser'.
+
+• Ringwertung (Berechnung)  : immer 'kaliber_mm' (DSB/ISSF-Außenkantenwertung)
+• Positionserkennung (CV)   : immer 'caliber_durchmesser' (lokal linsenkorrigiert)
+• Live-System (Anzeige)     : immer 'kaliber_mm'
+• Labor – Übersicht (links) : immer 'kaliber_mm'
+• Labor – Render (rechts)   : immer 'kaliber_mm'
+• Ausnahmen (nur rechts im Labor, reine Engine-Diagnose):
+    1) 4×4-Subpixel-Overlay (Ansicht 1 & 2 bei detail_export_aktiv = yes)
+    2) Angeklickter Treffer (Röntgenblick rechts = echter CV-Prüfkreis, links = Sport-Kaliber)
+    3) VAR-Modus (Pfeil Rauf/Runter = echter CV-Prüfkreis jedes Battle-Royale-Kandidaten)
+
+Weitere Details:
+
+Die zentrale Weiche ('OpticsProfile.from_config' in HelperDeLuebs.py):
+Alle Module beziehen ihre Optik-Daten (px/mm, r², r⁴, Linsenmitte, Limit, Kaliber) über das zentrale 'OpticsProfile'. Der Schalter 'use_official_caliber' entscheidet dort über das gelieferte Kaliber:
+• use_official_caliber = True UND ringwertung_aktiv = yes (und Scheibe in zielscheiben.json vorhanden)
+  → liefert das offizielle 'kaliber_mm' aus der zielscheiben.json.
+• In allen anderen Fällen (use_official_caliber = False ODER ringwertung_aktiv = no)
+  → liefert 'caliber_durchmesser' aus der config.ini.
+
+Exakte Zuordnung nach Einsatzbereich:
+1) Positionsermittlung (CV-Engine in DetectionDeLuebs.py):
+   → IMMER 'caliber_durchmesser' (lokal linsenkorrigiert über get_local_caliber_radius).
+   Steuert: 0–200 Loch-Score-Kreis, Hough-Suchradien, Discard-Limit (discard_big_hits), Abrisskanten-Umfang/-Fläche/-Peilungsweg, Doppelzählungs-Schutz (clipping_factor_history / _current), Staffelstab-Fangradius und Verschiebungskorrektur-Anker.
+
+2) Ermittlung der Ringwertung (StateManagerDeLuebs.py):
+   → IMMER 'kaliber_mm' aus der zielscheiben.json (Fallback 4.5 mm), völlig unabhängig von 'caliber_durchmesser'.
+   Berechnet die Außenkanten-Grenze des 10er-Rings: radius_10_score = (d_10 + kaliber_mm) / 2.
+
+3) Darstellung im Live-System (TargetVisionRenderer.py):
+   → 'kaliber_mm' bei ringwertung_aktiv = yes, sonst 'caliber_durchmesser'.
+   Gezeichnet als exakt linsenkorrigierte Ellipse (draw_smart_ellipse).
+
+4) Übersichtsansicht im Labor – linke Bildhälfte (LaborRendererDeLuebs.py):
+   → 'kaliber_mm' bei ringwertung_aktiv = yes, sonst 'caliber_durchmesser'.
+   Wird als schneller, ungekrümmter Kreis (über den mittleren px/mm-Wert) für alte Treffer (Grün), neue Treffer (Rot/Blau), projizierte Staffelstab-Treffer (Cyan) und Original-Treffer (Gelb) gezeichnet.
+
+5) Renderansicht im Labor – rechte Bildhälfte (LaborRendererDeLuebs.py):
+   → Trefferkreise (Lila/Pink blinkend, Gelb = Original, Cyan = Staffelstab), das gespiegelte Maus-Fadenkreuz sowie die Zehntel-Hilfsringe im 10er-Ring nutzen 'kaliber_mm' (bei ringwertung_aktiv = yes, sonst 'caliber_durchmesser') als linsenkorrigierte Ellipse.
+   → Ausnahme Subpixel-Overlay (Ansicht 1 & 2 bei detail_export_aktiv = yes): Zeigt die echten orangen/roten 4×4-Subpixel aus calculate_hole_score – also exakt 'caliber_durchmesser'!
+
+6) Angeklickte Treffer (Röntgenblick) & VAR-Modus im Labor:
+   → Klick auf einen Treffer (5s Röntgen-Markierung in Rosa):
+     • Linke Bildhälfte (Übersicht): zeichnet den offiziellen Radius ('kaliber_mm', sonst 'caliber_durchmesser').
+     • Rechte Bildhälfte (Renderansicht): zeichnet den gespeicherten, lokal linsenkorrigierten CV-Prüfradius ('cal_radius' aus 'caliber_durchmesser') – du siehst also links & rechts direkt den Vergleich zwischen Sport-Kaliber und Engine-Prüfkreis!
+   → VAR-Modus (Pfeil Rauf / Runter bei detail_export_aktiv = yes):
+     • Zeigt rechts für jeden Battle-Royale-Kandidaten den echten CV-Prüfradius ('cal_radius' aus 'caliber_durchmesser') sowie bei MinCircle-Kandidaten zusätzlich den hellblauen MEC-Umkreis.
+
+
+========================================================================
+2. DAS "BATTLE ROYALE" (METHODE C) & DER 0–200-SCORE
+========================================================================
+Für jede erkannte neue Kontur lässt Methode C mehrere Positions-Kandidaten gegeneinander antreten:
+1) Schwerpunkt (CoG): Flächenmitte der neuen Kontur – erhält +1.0 Punkte Heimvorteil gegen unsichere Rand-Schätzer.
+2) MinCircle (MEC): Mittelpunkt des kleinsten umschließenden Kreises.
+3) Hough-Sieger: Kreissuche auf der Konturmaske (nur lokal verankerte Kreise mit mind. 25 % Kontur-Einschluss und ≥ 'grenzwert_hough' % Deckung auf neuem Riss).
+4) Abrisskanten-Kandidaten (nur wenn bereits ältere Löcher existieren): Peilt von der äußeren intakten Papierkante in Richtung Rumpf (CoG/MEC in den Varianten Classic, Dynamic und Cross). Reißt ein großes Papierstück an einem alten Loch weg, sorgt der quadratische Scharnier-Bonus ('abriss_base_bonus' × Flächenverhältnis²) dafür, dass die Abrisskante den Riss zuverlässig gewinnt.
+
+Bewertung (0–200 Punkte via 4×4-Supersampling):
+Jeder Kandidat wird mit dem lokalen Kaliber-Kreis auf zwei Ebenen vermessen: Deckung auf dem rein neuen Fragment (0–100 %) und Deckung auf dem Gesamt-Diff inkl. Historie (0–100 %). 'gesamt_anteil_am_200score' steuert die Gewichtung zwischen beiden Ebenen.
+
+Gleichstands-Regel (Tie-Breaker, gerundet auf 0,1 Punkte):
+• Prioritäts-Rangfolge: 1. CoG  >  2. Hough  >  3. MEC  >  4. Abrisskante.
+• Bei gleicher Priorität entscheidet die kürzere Distanz zum dynamischen Anker: Bei großen, vollen Löchern (Fläche ≥ 80 % der Soll-Kaliberfläche) ist der Anker CoG, bei schmalen Sicheln (< 80 %) ist der Anker MEC.
+
+
+========================================================================
+3. OPTIK, LINSENVERZERRUNG (r² / r⁴) & TANGENTEN-KORSETT
+========================================================================
+• Optischer Ursprung (lens_cx, lens_cy):
+  Die radiale Entzerrung rechnet nicht vom Zielscheiben-Nullpunkt, sondern vom wahren Linsenmittelpunkt des Sensors:
+  (Basisbreite / 2) − cut_left + lens_offset_x  (analog für Y mit cut_top und lens_offset_y).
+  Ändert sich der Crop ([Crop_Links/Rechts]), wandert die Linsenmitte automatisch korrekt mit.
+• Das Tangenten-Korsett ('linsen_verzerrung_limit'):
+  Polynome 4. Grades (r + k2·r³ + k4·r⁵) sind extrem genau innerhalb des kalibrierten Bereichs, können außerhalb aber steil abkippen oder sogar umkehren. Ab dem eingestellten Radius (in mm ab Linsenmitte; 0.0 = automatisch 3er- bzw. 1er-Ring) setzt die Engine die Kurve exakt mit ihrer Tangenten-Steigung geradlinig fort – so bleiben selbst Randtreffer stabil und streng umkehrbar (distort ↔ undistort).
+
+
+========================================================================
+4. ZWEISTUFIGE VERSCHIEBUNGSKORREKTUR (GROB + FEIN + SUBPIXEL)
+========================================================================
+Bei 'verschiebungskorrektur = yes' stabilisiert die Engine jedes Bild in zwei Stufen:
+• Stufe 1 (Grob-Ausrichtung via phaseCorrelate):
+  Vergleicht den mittleren 60 %-Kernbereich von Referenz- und Live-Bild. Liegt die Konfidenz ≥ 4 %, wird der Ganzpixel-Shift sofort angewendet und der verbleibende Subpixel-Rest (z. B. +0.34 px) gemerkt.
+• Stufe 2 (Fein-Ausrichtung über bekannte Schusslöcher):
+  Zeichnet alle bekannten Löcher (inkl. historischer Treffer und – bei aktiver Kopplung – qualitätsgefilterter Staffelstab-Anker mit CV-Score ≥ 100.0) als weichgezeichnete Gewichtungs-Schablone und richtet das Diff-Bild per Template-Matching nach.
+• Subpixel-Korrektur:
+  Auf Achsen, auf denen Stufe 2 nicht nachschieben musste, wird der gemerkte Subpixel-Rest aus Stufe 1 direkt auf die berechnete Trefferkoordinate addiert.
+• Diagnose im Labor:
+  Ansicht 5 zeigt das scharfe Bild MIT Shift, Ansicht 6 das echte Original OHNE Shift, und bei aktiviertem Bilder-Export erzeugt die Engine komplette Ebenen-Pakete (.ora für GIMP / .svg für Inkscape).
+
+
+========================================================================
+5. KAMERA-KOPPLUNG (L ↔ R): STAFFELSTAB, SCORE-LOCK & ROTATION
+========================================================================
+• Brücke über reale Millimeter:
+  Jeder Treffer wird per 'pixel_to_mm' (inkl. Linsen-Entzerrung) in das gemeinsame Scheiben-Koordinatensystem umgerechnet und per 'mm_to_pixel' auf die Gegenseite projiziert.
+• Rollwinkel-Ausgleich ('kamera_kopplung_rotation'):
+  Steht Kamera Rechts leicht verdreht zur linken Kamera, dreht 'pixel_to_mm' / 'mm_to_pixel' die Koordinaten von Kamera Rechts sauber an der mm-Grenze – komplett entkoppelt von der Linsenverzerrung.
+• Score-Lock & Historien-Schutz:
+  Erkennt die zweite Kamera das Loch innerhalb von 'kamera_kopplung_toleranz' × Kaliber-Radius, wird es nur maskiert (Score-Lock bleibt bei der erst-erkennenden Kamera). Auch spätere Rand-Nachzügler werden durch den erweiterten Historien-Schutz gegen 'synced_pos' und die projizierte Position abgefangen.
+• Einzelbild-Modus im Live-System:
+  Unten rechts zeigt ein farbsynchron blinkendes 'L' (Blau, synchron zu blauen Treffern) bzw. 'R' (Rot, synchron zu roten Treffern) jederzeit an, welche Kamera gerade im Großbild aktiv ist.
+
+
+========================================================================
+6. FARB-BONUS & UNGEDÄMPFTER SANITY-CHECK
+========================================================================
+• Chrominanz-Filter ('farb_bonus_aktiv = yes'):
+  Vergleicht den normierten Farbton (B/G/R-Anteil unabhängig von der Helligkeit) jedes Pixels mit der eingestellten Wandfarbe ([Hintergrund_*]). Pixel mit stark abweichendem Farbton (z. B. weiße Papierfetzen oder graue Schatten) werden über 'farb_bonus_limit' und 'farb_bonus_kurve' gezielt gedämpft.
+• Brightness-Gate:
+  Sehr dunkle Pixel (RGB-Summe < 90) werden automatisch heruntergeregelt, damit dunkles Sensorrauschen durch die Normierung keinen künstlichen Farb-Bonus erhält.
+• Ungedämpfter Sanity-Check:
+  Die Notbremse 'max_image_change_percent' prüft bewusst auf das UNGEDÄMPFTE Differenzbild VOR dem Farb-Bonus. So erkennt das System eine Hand im Bild oder einen plötzlichen Lichtwechsel auch dann zuverlässig, wenn der Farb-Bonus große Teile davon weggedämpft hätte.
+"""
+
 # =========================================================================
 # GUI: DAS HILFE-FENSTER
 # =========================================================================
@@ -253,7 +390,7 @@ class HelpWindow:
     def __init__(self, root):
         self.root = root
         self.root.title("TargetVision DeLübs - Hilfe & Handbuch")
-        self.root.geometry("850x650")
+        self.root.geometry("900x680")
 
         # Tabs erstellen
         self.notebook = ttk.Notebook(self.root)
@@ -262,44 +399,36 @@ class HelpWindow:
         self.tab_erste_schritte = ttk.Frame(self.notebook)
         self.tab_labor = ttk.Frame(self.notebook)
         self.tab_lexikon = ttk.Frame(self.notebook)
+        self.tab_power_user = ttk.Frame(self.notebook)
         self.tab_datenstruktur = ttk.Frame(self.notebook)
 
         self.notebook.add(self.tab_erste_schritte, text=" 📖 Erste Schritte ")
         self.notebook.add(self.tab_labor, text=" 🔬 Das Labor ")
         self.notebook.add(self.tab_lexikon, text=" ⚙️ Parameter-Lexikon ")
+        self.notebook.add(self.tab_power_user, text=" ⚡ Details für Power-User ")
         self.notebook.add(self.tab_datenstruktur, text=" 📁 Dateien & Ordner ")
 
-        self.build_erste_schritte()
-        self.build_labor()
+        self.build_text_tab(self.tab_erste_schritte, ERSTE_SCHRITTE_TEXT, bg="#f9f9f9")
+        self.build_text_tab(self.tab_labor, LABOR_TEXT, bg="#f9f9f9")
         self.build_lexikon()
-        self.build_datenstruktur()
+        self.build_text_tab(self.tab_power_user, POWER_USER_TEXT, bg="#f9f9f9")
+        self.build_text_tab(self.tab_datenstruktur, DATENSTRUKTUR_TEXT, bg="#fdfdfd")
 
-    def build_erste_schritte(self):
-        frame = tk.Frame(self.tab_erste_schritte)
+    def build_text_tab(self, parent_tab, content_text, bg="#f9f9f9"):
+        frame = tk.Frame(parent_tab)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
         scrollbar = ttk.Scrollbar(frame, orient="vertical")
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#f9f9f9", yscrollcommand=scrollbar.set)
+        txt = tk.Text(
+            frame, wrap=tk.WORD, font=("Arial", 11),
+            padx=15, pady=15, bg=bg, yscrollcommand=scrollbar.set
+        )
         txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=txt.yview)
 
-        txt.insert(tk.END, ERSTE_SCHRITTE_TEXT)
-        txt.config(state=tk.DISABLED)
-
-    def build_labor(self):
-        frame = tk.Frame(self.tab_labor)
-        frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-
-        scrollbar = ttk.Scrollbar(frame, orient="vertical")
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-        txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#f9f9f9", yscrollcommand=scrollbar.set)
-        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=txt.yview)
-
-        txt.insert(tk.END, LABOR_TEXT)
+        txt.insert(tk.END, content_text)
         txt.config(state=tk.DISABLED)
 
     def build_lexikon(self):
@@ -324,7 +453,7 @@ class HelpWindow:
             lbl_key = tk.Label(scrollable_frame, text=key, font=("Consolas", 11, "bold"), fg="#2980b9", anchor=tk.NW)
             lbl_key.grid(row=i, column=0, sticky=tk.NW, padx=(10, 15), pady=8)
 
-            lbl_desc = tk.Label(scrollable_frame, text=description, font=("Arial", 10), justify=tk.LEFT, wraplength=450, anchor=tk.NW)
+            lbl_desc = tk.Label(scrollable_frame, text=description, font=("Arial", 10), justify=tk.LEFT, wraplength=480, anchor=tk.NW)
             lbl_desc.grid(row=i, column=1, sticky=tk.NW, padx=(0, 10), pady=8)
 
         def _on_mousewheel(event):
@@ -341,20 +470,6 @@ class HelpWindow:
                 _bind_scroll_recursive(child)
 
         _bind_scroll_recursive(self.tab_lexikon)
-
-    def build_datenstruktur(self):
-        frame = tk.Frame(self.tab_datenstruktur)
-        frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-
-        scrollbar = ttk.Scrollbar(frame, orient="vertical")
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-        txt = tk.Text(frame, wrap=tk.WORD, font=("Arial", 11), padx=15, pady=15, bg="#fdfdfd", yscrollcommand=scrollbar.set)
-        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=txt.yview)
-
-        txt.insert(tk.END, DATENSTRUKTUR_TEXT)
-        txt.config(state=tk.DISABLED)
 
 
 if __name__ == "__main__":

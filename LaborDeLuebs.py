@@ -963,18 +963,18 @@ class LaborApp:
 
             # ---> Die Zeichen-Logik wurde komplett in LaborRendererDeLuebs verlagert! <---
             
-            # 1. Radius berechnen (Holen wir uns noch kurz aus der Config, da es GUI/Render-Spezifisch ist)
-            # ---> DER FIX: Zwingend in einen ganzzahligen Pixelwert (Integer) verwandeln! <---
-            r_erkennung = int(round(self.official_radius_px)) 
-            self.current_radius_px = r_erkennung
+           # # 1. Radius berechnen (Holen wir uns noch kurz aus der Config, da es GUI/Render-Spezifisch ist)
+           # # ---> DER FIX: Zwingend in einen ganzzahligen Pixelwert (Integer) verwandeln! <---
+           # r_erkennung = int(round(self.official_radius_px)) 
+           # self.current_radius_px = r_erkennung
             
-            # 2. Original-Treffer filtern
+            # 1. Original-Treffer filtern
             if getattr(self, 'original_match_data', None):
                 side_char = 'l' if side == 'left' else 'r'
                 orig_shots_side = [s for s in self.original_match_data.get("timeline", []) if s.get('s') == side_char]
                 curr_shots_side = [s for s in self.current_context.shots if s.get('side') == side]
                 
-                aligned = self.align_shots(orig_shots_side, curr_shots_side, r_erkennung * 2.5)
+                aligned = self.align_shots(orig_shots_side, curr_shots_side, self.official_radius_px * 2.5)
                 
                 shots_to_draw = []
                 for o_idx, c_idx, dist in aligned:

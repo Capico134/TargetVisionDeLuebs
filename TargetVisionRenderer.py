@@ -427,14 +427,12 @@ class TargetVisionRenderer:
     #    disp_r_frozen = prepare_disp(anim_r['frozen_frame'], self.tracker.nutze_kamera_rechts) if (anim_r and anim_r.get('frozen_frame') is not None) else disp_r_live
     
     def update_gui(self, frame_l, frame_r, blink_state):
-        coupled = bool(
-            getattr(self.tracker.sm, 'kamera_kopplung', False)
-            and self.tracker.nutze_kamera_links
-            and self.tracker.nutze_kamera_rechts
-        )
+        dual_cam = bool(self.tracker.nutze_kamera_links and self.tracker.nutze_kamera_rechts)
+        coupled = bool(getattr(self.tracker.sm, 'kamera_kopplung', False) and dual_cam)
+
         show_left = self.tracker.nutze_kamera_links
         show_right = self.tracker.nutze_kamera_rechts
-        if coupled and self.single_view_active:
+        if dual_cam and self.single_view_active:
             active_single = self._get_single_view_side()
             show_left = (active_single == 'left')
             show_right = (active_single == 'right')
@@ -698,11 +696,11 @@ class TargetVisionRenderer:
                 cv2.line(roi, (lens_draw_cx - cross_sz, lens_draw_cy), (lens_draw_cx + cross_sz, lens_draw_cy), (0, 255, 255), 1, cv2.LINE_AA)
                 cv2.line(roi, (lens_draw_cx, lens_draw_cy - cross_sz), (lens_draw_cx, lens_draw_cy + cross_sz), (0, 255, 255), 1, cv2.LINE_AA)
             # 1. SHOTS (TREFFER) ZEICHNEN
-            coupled = bool(
-                getattr(self.tracker.sm, 'kamera_kopplung', False)
-                and self.tracker.nutze_kamera_links
-                and self.tracker.nutze_kamera_rechts
-            )
+            #coupled = bool(
+            #    getattr(self.tracker.sm, 'kamera_kopplung', False)
+            #    and self.tracker.nutze_kamera_links
+            #    and self.tracker.nutze_kamera_rechts
+            #)
             shots_to_draw = self.tracker.sm.shots if coupled else self.tracker.sm.get_shots_for_side(side)
 
             for idx, shot in enumerate(shots_to_draw):
@@ -833,7 +831,7 @@ class TargetVisionRenderer:
             and self.tracker.nutze_kamera_rechts
         )
 
-        cv_h, cv_w = combined_view.shape[:2]  # <--- BLEIBT SO
+        cv_h, cv_w = combined_view.shape[:2]
         self.btn_single_view_coords = None
         if not show_left:
             self.btn_left_coords = self.btn_edit_left_coords = self.btn_center_left_coords = None
@@ -843,14 +841,14 @@ class TargetVisionRenderer:
         if show_left:
             self.draw_camera_overlay(
                 combined_view, 'left', self.pad_x, scaled_w_left, cv_h,
-                show_single_btn=coupled
+                show_single_btn=dual_cam
             )
 
         if show_right:
             self.draw_camera_overlay(
                 combined_view, 'right', self.pad_x + scaled_w_left,
                 int((orig_w - self.w_left_displayed) * self.scale_x), cv_h,
-                show_single_btn=(coupled and not show_left)
+                show_single_btn=(dual_cam and not show_left)
             )
             
         margin_x = 20
@@ -936,9 +934,9 @@ class TargetVisionRenderer:
         if coupled:
             self._draw_hud(combined_view, 'all', self.tracker.sm.shots, orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
         else:
-            if self.tracker.nutze_kamera_links:
+            if show_left:
                 self._draw_hud(combined_view, 'left', self.tracker.sm.get_shots_for_side('left'), orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
-            if self.tracker.nutze_kamera_rechts:
+            if show_right:
                 self._draw_hud(combined_view, 'right', self.tracker.sm.get_shots_for_side('right'), orig_w, scaled_w_left, cv_h, top_y=hud_start_y)
         # =========================================================================
         # ---> FPS-Counter <---
@@ -953,7 +951,8 @@ class TargetVisionRenderer:
             
         msg_for_fps = self.msg_left if show_left else self.msg_right
         width_for_fps = scaled_w_left if show_left else int((orig_w - self.w_left_displayed) * self.scale_x)
-        fps_btn_reserve = 450 if coupled else 340
+        #fps_btn_reserve = 450 if coupled else 340
+        fps_btn_reserve = 450 if dual_cam else 340
         
         (tw, _), _ = cv2.getTextSize(msg_for_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
         bar_h = 65 if (tw > (width_for_fps - fps_btn_reserve) and len(msg_for_fps) > 15) else 40
@@ -966,9 +965,9 @@ class TargetVisionRenderer:
     
         
         # =========================================================================
-        # ---> Gekoppelter Einzel-Modus: Farbsynchron blinkendes L / R unten rechts <---
+        # ---> Einzel-Modus (2 Kameras): Farbsynchron blinkendes L / R unten rechts <---
         # =========================================================================
-        if coupled and self.single_view_active:
+        if dual_cam and self.single_view_active:
             show_indicator = (not blink_state) if show_left else blink_state
             if show_indicator:
                 side_char = "L" if show_left else "R"

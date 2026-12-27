@@ -155,16 +155,16 @@ class LaborRenderer:
                     cv2.circle(overview_img, (hx, hy), 1, (0, 255, 255), 0)
 
             # ---> SEIDEN-MUSTER: Schüsse sicher aus dem Paket holen! <---
-            if hasattr(self.app, 'current_radius_px'):
-                r_erkennung = self.app.current_radius_px
+            if hasattr(self.app, 'official_radius_px'):
+                r_offiziell_int = int(round(self.app.official_radius_px))
                 for shot in ctx.shots:
                     is_current_frame_shot = (shot.get('labor_frame_num') == current_frame_num)
                     if shot.get('side') == side and not is_current_frame_shot:
                         draw_pos = (int(round(shot['pos'][0])), int(round(shot['pos'][1])))
-                        cv2.circle(overview_img, draw_pos, r_erkennung, (0, 255, 0), 1)
+                        cv2.circle(overview_img, draw_pos, r_offiziell_int, (0, 255, 0), 1)
                     elif shot.get('side') != side and shot.get('projected_pos'):
                         px, py = shot['projected_pos']
-                        cv2.circle(overview_img, (int(round(px)), int(round(py))), r_erkennung, (255, 255, 0), 1)
+                        cv2.circle(overview_img, (int(round(px)), int(round(py))), r_offiziell_int, (255, 255, 0), 1)
 
             combined_orig = np.hstack((overview_img, panel_render_img))
             self.app.cached_static_layer = combined_orig.copy()
@@ -349,7 +349,7 @@ class LaborRenderer:
                         
         mode = self.app.view_mode_var.get()
         current_frame_num = self.app.current_index
-        base_r = getattr(self.app, 'current_radius_px', 15)
+        official_r = getattr(self.app, 'official_radius_px', 15)
 
         is_interacting = getattr(self.app, 'is_interacting', False)
         # ---> SEIDEN-MUSTER: Shots aus Paket <---
@@ -411,7 +411,8 @@ class LaborRenderer:
                     mult = 2 ** shift
                     scaled_hx_live = int(round(hx * self.app.current_scale * mult)) - int(vp_x * mult)
                     scaled_hy_live = int(round(hy * self.app.current_scale * mult)) - int(vp_y * mult)
-                    scaled_r_live  = int(round(base_r * self.app.current_scale * mult))
+                    #scaled_r_live  = int(round(base_r * self.app.current_scale * mult))
+                    scaled_r_live  = int(round(official_r * self.app.current_scale * mult))
                     cv2.circle(combined, (scaled_hx_live, scaled_hy_live), scaled_r_live, color_panel_overview, 2, cv2.LINE_AA, shift=shift)
                     if blink_on:
                         Helfer.draw_smart_ellipse(
@@ -437,10 +438,10 @@ class LaborRenderer:
             color = (240, 120, 200)
             shift, mult = 4, 16
 
-            base_r = getattr(self.app, 'official_radius_px', 15)
+            official_r = getattr(self.app, 'official_radius_px', 15)
             scaled_x1_sub = int(round(hx * self.app.current_scale * mult)) - int(vp_x * mult)
             scaled_y_sub  = int(round(hy * self.app.current_scale * mult)) - int(vp_y * mult)
-            scaled_r1_sub = int(round(base_r * self.app.current_scale * mult))
+            scaled_r1_sub = int(round(official_r * self.app.current_scale * mult))
             
             cv2.circle(combined, (scaled_x1_sub, scaled_y_sub), scaled_r1_sub, color, 1, cv2.LINE_AA, shift=shift)
             cv2.circle(combined, (scaled_x1_sub, scaled_y_sub), 4 * mult, (0, 0, 0), -1, cv2.LINE_AA, shift=shift)    
@@ -448,20 +449,20 @@ class LaborRenderer:
             
             txt_x1 = int(round(hx * self.app.current_scale)) - vp_x
             txt_y  = int(round(hy * self.app.current_scale)) - vp_y
-            r1_px  = int(round(base_r * self.app.current_scale))
-            cv2.putText(combined, f"#{f_num}", (txt_x1 - 25, txt_y - r1_px - 12), cv2.FONT_HERSHEY_SIMPLEX, 1.6, color, 2, cv2.LINE_8) 
+            r1_px  = int(round(official_r * self.app.current_scale))
+            cv2.putText(combined, f"#{f_num} (Sport)", (txt_x1 - 55, txt_y - r1_px - 12), cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2, cv2.LINE_AA) 
             
-            echter_score_radius_px = hl.get('cal_radius') or getattr(self.app, 'current_radius_px', 15)
+            cv_radius_px = hl.get('cal_radius') or official_r
             scaled_x2_sub = int(round((hx * self.app.current_scale + self.app.current_img_w) * mult)) - int(vp_x * mult)
-            scaled_r2_sub = int(round(echter_score_radius_px * self.app.current_scale * mult))
+            scaled_r2_sub = int(round(cv_radius_px * self.app.current_scale * mult))
             
             cv2.circle(combined, (scaled_x2_sub, scaled_y_sub), scaled_r2_sub, color, 2, cv2.LINE_AA, shift=shift)
             cv2.circle(combined, (scaled_x2_sub, scaled_y_sub), 4 * mult, (0, 0, 0), -1, cv2.LINE_AA, shift=shift)
             cv2.circle(combined, (scaled_x2_sub, scaled_y_sub), 2 * mult, color, -1, cv2.LINE_AA, shift=shift)
             
             txt_x2 = int(round(hx * self.app.current_scale)) + self.app.current_img_w - vp_x
-            r2_px  = int(round(echter_score_radius_px * self.app.current_scale))
-            cv2.putText(combined, f"#{f_num}", (txt_x2 - 30, txt_y - r2_px - 12), cv2.FONT_HERSHEY_SIMPLEX, 1.6, color, 3, cv2.LINE_8)
+            r2_px  = int(round(cv_radius_px * self.app.current_scale))
+            cv2.putText(combined, f"#{f_num} (CV)", (txt_x2 - 45, txt_y - r2_px - 12), cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2, cv2.LINE_AA)
 
         # ---> SEIDEN-MUSTER: Die Vektor-Hilfslinien aus dem Paket <---
         if mode == 4 and ctx.shots:
@@ -472,7 +473,7 @@ class LaborRenderer:
 
         if getattr(self.app, 'candidate_view_active', False) and hasattr(self.app, 'var_shots'):
             shift, mult = 4, 16
-            echter_score_radius_px = getattr(self.app, 'current_radius_px', 15)
+            fallback_r_px = getattr(self.app, 'official_radius_px', 15)
             idx = getattr(self.app, 'candidate_idx', 0)
             
             for shot_idx, shot in enumerate(self.app.var_shots):
@@ -481,7 +482,7 @@ class LaborRenderer:
                 cand = candidates[safe_idx]
                 hx, hy = cand['cx'], cand['cy']
                 
-                cand_score_r = cand.get('cal_radius') or shot.get('cal_radius') or echter_score_radius_px
+                cand_score_r = cand.get('cal_radius') or shot.get('cal_radius') or fallback_r_px
                 
                 if not cand['valid']:
                     color, status_text = (150, 150, 150), f"VERWORFEN (Riss: {cand.get('cov_new', 0.0):.1f}%)"
