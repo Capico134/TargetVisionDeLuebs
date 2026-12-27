@@ -37,6 +37,7 @@ class TargetTracker:
         
         self.is_windows = platform.system() == 'Windows'
         self.refresh_gui_settings_from_config()
+        self.active_view_side = 'left' if self.nutze_kamera_links else 'right'
 
         print("\n--- START KAMERA INITIALISIERUNG (ASYNCHRON) ---")
         self.kameras_bereit = False
@@ -210,6 +211,7 @@ class TargetTracker:
             state_f.is_initialized = True
             state_f.target_present = True
             self.active_relay_side = forced
+            self.active_view_side = forced
             self.log(forced, f"✅ NEUE REFERENZ AKTIV ({forced.upper()}): Manuell über Reset übernommen!", True)
             return
 
@@ -219,6 +221,7 @@ class TargetTracker:
             st_l.is_initialized = True
             st_l.target_present = True
             self.active_relay_side = 'left'
+            self.active_view_side = 'left'
             self.log("LEFT", "✅ NEUE REFERENZ AKTIV (LINKS): Bild gespeichert & Auswertung scharf!", True)
             return
 
@@ -227,7 +230,10 @@ class TargetTracker:
         if not st_r.is_initialized:
             if conf_l >= CONF_MIN:
                 self.active_relay_side = 'left'
-                if self.detector.check_background_and_evaluate(clean_l, st_l):
+                shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_l, st_l)
+                if frame_valid:
+                    self.active_view_side = 'left'
+                if shot_found:
                     self.renderer.trigger_zoom('left', self._get_shifted_frame(clean_l, 'left'))
             else:
                 fb = self.detector.set_reference_image(clean_r, 'right')
@@ -235,6 +241,7 @@ class TargetTracker:
                 st_r.is_initialized = True
                 st_r.target_present = True
                 self.active_relay_side = 'right'
+                self.active_view_side = 'right'
                 self.log("RIGHT", f"✅ NEUE REFERENZ AKTIV (RECHTS): Relais erkannt (Ref-L {conf_l*100:.1f}%) – Auswertung scharf!", True)
             return  # <--- BLEIBT SO
 
@@ -256,7 +263,10 @@ class TargetTracker:
         state_win = st_l if winner == 'left' else st_r
 
         self.log(winner, f"🔀 Relais-Weiche -> {winner.upper()} (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%)")
-        if self.detector.check_background_and_evaluate(clean_win, state_win):
+        shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_win, state_win)
+        if frame_valid:
+            self.active_view_side = winner
+        if shot_found:
             self.renderer.trigger_zoom(winner, self._get_shifted_frame(clean_win, winner))
             self.flush_camera_buffers(2)
             
@@ -622,6 +632,7 @@ class TargetTracker:
                 self.log(state.side, f"✅ NEUE REFERENZ AKTIV ({state.side.upper()}): Gespeichert & Auswertung scharf!", True)
                 self.log(state.side, "-" * 60)  # <--- BLEIBT SO
                 state.is_initialized = True
+                self.active_view_side = state.side
                 return
 
         if self.ausloeser_durch_erschuetterung:
@@ -641,20 +652,33 @@ class TargetTracker:
                         self.log(state.side, "Bewegung beendet (Bild stabil).")
                         
                         clean_frame = self._get_stacked_frame(state.side, frame)
-                        shot_found = self.detector.check_background_and_evaluate(clean_frame, state) 
-                        if shot_found: 
+                        shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_frame, state)
+                        if frame_valid:
+                            self.active_view_side = state.side
+                        if shot_found:
+                            #zoom_frame = self._get_shifted_frame(frame, state.side)
                             zoom_frame = self._get_shifted_frame(clean_frame, state.side)
+                            if state.side == 'left': self.last_frame_l = zoom_frame
+                            else: self.last_frame_r = zoom_frame
                             self.renderer.trigger_zoom(state.side, zoom_frame)
-                            self.flush_camera_buffers(2) 
+                            self.flush_camera_buffers(2)
                         self.log(state.side, "-" * 60)
         else:
             current_time = time.time()
             if current_time - state.last_scan_time > 1.5:
                 state.last_scan_time = current_time
                 
-                shot_found = self.detector.check_background_and_evaluate(frame, state)
+                shot_found, frame_valid = self.detector.check_background_and_evaluate(frame, state)
+                if shot_found:
+                    self.active_view_side = state.side
+                elif frame_valid and self.active_view_side != state.side:
+                    other_state = self.sm.state_left if state.side == 'right' else self.sm.state_right
+                    if not (other_state and other_state.target_present):
+                        self.active_view_side = state.side
                 if shot_found:
                     zoom_frame = self._get_shifted_frame(frame, state.side)
+                    if state.side == 'left': self.last_frame_l = zoom_frame
+                    else: self.last_frame_r = zoom_frame
                     self.renderer.trigger_zoom(state.side, zoom_frame)
                     self.flush_camera_buffers(2)
                 #if shot_found: 
@@ -1869,8 +1893,19 @@ class TargetTracker:
                     self.process_camera(frame_l, self.sm.state_left)
                 if self.nutze_kamera_rechts and new_r:
                     self.process_camera(frame_r, self.sm.state_right)
-                self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
-                self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
+
+                # Zielscheiben-Puffer nur bei ruhiger, sichtbarer Scheibe (und außerhalb eines Zooms) aktualisieren
+                st_l, st_r = self.sm.state_left, self.sm.state_right
+                if frame_l is not None and (
+                    not st_l or not st_l.is_initialized
+                    or (st_l.target_present and not st_l.is_moving and not self.renderer.zoom_animation.get('left'))
+                ):
+                    self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
+                if frame_r is not None and (
+                    not st_r or not st_r.is_initialized
+                    or (st_r.target_present and not st_r.is_moving and not self.renderer.zoom_animation.get('right'))
+                ):
+                    self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
             
             if time.time() - blink_timer > 0.5:
                 blink_state = not blink_state
@@ -1887,8 +1922,17 @@ class TargetTracker:
             #self.last_rendered_frame = self.renderer.update_gui(frame_l, frame_r, blink_state)
             
             # NACHHER:
-            disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
-            disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+            if getattr(self, 'is_shared_relay_source', False):
+                disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
+                disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+            elif getattr(self.renderer, 'single_view_active', False):
+                # Einzel-Ansicht (2 getrennte Kameras): immer auf der letzten ruhigen Scheibe einfrieren
+                disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
+                disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
+            else:
+                # Split-Ansicht (2 getrennte Kameras): volles Live-Bild inkl. Bewegung & Wand
+                disp_l = self._get_shifted_frame(frame_l, 'left')
+                disp_r = self._get_shifted_frame(frame_r, 'right')
 
             # =========================================================================
             # RELAIS-MODUS (2x gleiche Quelle) – Live-Vorschau im Split-View:

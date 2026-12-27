@@ -313,18 +313,17 @@ class TargetVisionRenderer:
                 cursor_x += block_w
                 
     def _get_single_view_side(self):
-        """Bestimmt, welche Kamera-Seite in der gekoppelten Großansicht gezeigt wird."""
-        if self.zoom_animation.get('left'):
+        """Bestimmt die aktive Kamera-Seite für die Großansicht (zuletzt gestarteter Zoom > active_view_side)."""
+        anim_l = self.zoom_animation.get('left')
+        anim_r = self.zoom_animation.get('right')
+        if anim_l and anim_r:
+            return 'left' if anim_l['start_time'] >= anim_r['start_time'] else 'right'
+        if anim_l:
             return 'left'
-        if self.zoom_animation.get('right'):
+        if anim_r:
             return 'right'
-        if getattr(self.tracker, 'is_shared_relay_source', False):
-            relay_side = getattr(self.tracker, 'active_relay_side', None)
-            if relay_side in ('left', 'right'):
-                return relay_side
-        if self.tracker.sm.shots:
-            return self.tracker.sm.shots[-1]['side']
-        return 'left'
+        view_side = getattr(self.tracker, 'active_view_side', 'left')
+        return view_side if view_side in ('left', 'right') else 'left'
 
     def draw_camera_overlay(self, view, side, start_x, frame_w, total_h, show_single_btn=False):
         msg = self.msg_left if side == 'left' else self.msg_right

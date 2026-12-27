@@ -1124,85 +1124,52 @@ class TargetDetector:
         )
         return True
 
-    def detect_new_shot(self, frame, side):
-        current_caliber_radius = self.get_caliber_radius(side)
-        state = self.sm.state_left if side == 'left' else self.sm.state_right
+    def _prepare_diff_and_check_sanity(self, frame, side, state):
+        """
+        Vorverarbeitung (Blur -> Helligkeit -> Shift), Diff-Masken und ungedämpfter Sanity-Check.
+        Gibt ein Daten-Dict zurück oder None, wenn der Frame ungültig/verworfen ist.
+        """
         reference_bgr = self.ref_left if side == 'left' else self.ref_right
-        
-        # 1. ERST auf None prüfen:
-        if reference_bgr is None or frame is None: 
+
+        if reference_bgr is None or frame is None:
             self.log(side, "Fehler: Keine Referenz oder kein Frame vorhanden!")
-            return False
-        
-        # 2. DANN erst auf die Bilddimensionen zugreifen:
+            return None
+
         if reference_bgr.shape != frame.shape:
             self.log(side, "⚠️ Bildgröße hat sich geändert (Crop)! Erneuere Referenz automatisch...", True)
             self.set_reference_image(frame, side)
-            return False
-        
-        #k = self.blur_kernel_size
-        #if k > 0 and k % 2 == 1:
-        #    current_bgr_blur = cv2.GaussianBlur(frame, (k, k), 0) 
-        #else:
-        #    current_bgr_blur = frame.copy()
-        #    
-        ## 1. Helligkeit anpassen
-        #current_normalized = self.normalize_brightness(reference_bgr, current_bgr_blur)
-        #
-        ## =========================================================================
-        ## --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR (SCHRITT 1) ---
-        ## Korrigiert die Bildposition anhand der alten Treffer-Landmarks
-        ## =========================================================================
-        #applied_shift = (0, 0)
-        #if self.verschiebungskorrektur:
-        #    current_normalized, applied_shift = self.align_frame_by_shots(
-        #        reference_bgr, current_normalized, side
-        #    )
-        # =========================================================================
+            return None
 
-        # 1. Vorverarbeitung (Blur -> Helligkeit -> optionale Verschiebungskorrektur)
         current_normalized, applied_shift = self.preprocess_frame(frame, side)
-
-        # SCHRITT 2: Rohes Diff-Bild (mit und ohne Farb-Bonus) erzeugen
         thresh_raw, thresh_raw_unfiltered = self.calculate_raw_diff_mask(
             reference_bgr, current_normalized, side, return_unfiltered_thresh=True
         )
 
-        # Masken-Verarbeitung: Historie abziehen
         if state.cumulative_mask is not None:
             if thresh_raw.shape != state.cumulative_mask.shape:
                 self.log(side, "⚠️ Maskengröße inkompatibel (Crop)! Setze Maske zurück.", True)
                 state.cumulative_mask = np.zeros_like(thresh_raw)
 
             _, pure_mask = cv2.threshold(state.cumulative_mask, 127, 255, cv2.THRESH_BINARY)
-            safe_mask = pure_mask
-
-            thresh_new = cv2.subtract(thresh_raw, safe_mask)
+            thresh_new = cv2.subtract(thresh_raw, pure_mask)
             _, thresh_new = cv2.threshold(thresh_new, 127, 255, cv2.THRESH_BINARY)
 
-            # ---> NEU: Historie auch von der ungedämpften Maske abziehen <---
-            thresh_new_unfiltered = cv2.subtract(thresh_raw_unfiltered, safe_mask)
+            thresh_new_unfiltered = cv2.subtract(thresh_raw_unfiltered, pure_mask)
             _, thresh_new_unfiltered = cv2.threshold(thresh_new_unfiltered, 127, 255, cv2.THRESH_BINARY)
         else:
             thresh_new = thresh_raw.copy()
             thresh_new_unfiltered = thresh_raw_unfiltered.copy()
             state.cumulative_mask = np.zeros_like(thresh_raw)
 
-        # Morph-Filter auf die neuen Fragmente anwenden
-        k_size = self.morph_kernel_size
-        if k_size > 0:
-            kernel = np.ones((k_size, k_size), np.uint8)
+        if self.morph_kernel_size > 0:
+            kernel = np.ones((self.morph_kernel_size, self.morph_kernel_size), np.uint8)
             thresh_new = cv2.morphologyEx(thresh_new, cv2.MORPH_CLOSE, kernel)
 
         thresh_raw = cv2.bitwise_or(state.cumulative_mask, thresh_new)
 
-        # ---> NEU (Ansatz 2): Sanity-Check auf dem UNGEDÄMPFTEN Bild <---
         total_pixels = thresh_new.shape[0] * thresh_new.shape[1]
-        changed_pixels = cv2.countNonZero(thresh_new)
-        change_percent = (changed_pixels / total_pixels) * 100
-
-        unfiltered_changed_pixels = cv2.countNonZero(thresh_new_unfiltered)
-        unfiltered_change_percent = (unfiltered_changed_pixels / total_pixels) * 100
+        change_percent = (cv2.countNonZero(thresh_new) / total_pixels) * 100.0
+        unfiltered_change_percent = (cv2.countNonZero(thresh_new_unfiltered) / total_pixels) * 100.0
 
         if unfiltered_change_percent > self.max_image_change_percent:
             self.log(
@@ -1211,18 +1178,36 @@ class TargetDetector:
                 f"> {self.max_image_change_percent:.1f}% (mit Farb-Bonus: {change_percent:.3f}%)"
             )
             self.log(side, "-> Ignoriere Frame.")
+            return None
+
+        self.last_shift[side] = applied_shift
+        return {
+            'current_normalized': current_normalized,
+            'applied_shift': applied_shift,
+            'thresh_new': thresh_new,
+            'thresh_raw': thresh_raw,
+            'change_percent': change_percent,
+            'unfiltered_change_percent': unfiltered_change_percent,
+        }
+
+    def detect_new_shot(self, frame, side, _prepared=None):
+        current_caliber_radius = self.get_caliber_radius(side)
+        state = self.sm.state_left if side == 'left' else self.sm.state_right
+
+        prepared = _prepared if _prepared is not None else self._prepare_diff_and_check_sanity(frame, side, state)
+        if prepared is None:
             return False
 
-        # Sanity-Check bestanden -> Shift offiziell für GUI & Zoom übernehmen
-        self.last_shift[side] = applied_shift
-                    
-        ##DEBUG-Ausgabe
-        #import os
-        #export_dir = "labor_export"
-        #os.makedirs(export_dir, exist_ok=True)
-        #cv2.imwrite(os.path.join(export_dir, "DETECTION_00_thresh_new.png"), thresh_new)
+        current_normalized = prepared['current_normalized']
+        applied_shift = prepared['applied_shift']
+        thresh_new = prepared['thresh_new']
+        thresh_raw = prepared['thresh_raw']
+        change_percent = prepared['change_percent']
+        unfiltered_change_percent = prepared['unfiltered_change_percent']
 
         contours, _ = cv2.findContours(thresh_new, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        
+        
         new_shots_found_this_frame = []
         update_mask_only = False 
         
@@ -2017,32 +2002,31 @@ class TargetDetector:
             return False
 
     def check_background_and_evaluate(self, frame, state):
-        # ---> NEU (Ansatz 1): Einfarbige Signalverlust-Bilder (Grau/Blau/Schwarz) sofort abblocken <---
+        """Prüft Signalverlust, Hintergrundwand und Sanity-Check. Rückgabe: (shot_found, frame_valid)."""
         signal_lost, contrast = state.is_signal_lost(frame)
         if signal_lost:
             self.log(state.side, f"⚠️ Signalverlust / Einfarbiges Bild (Kontrast-StdDev: {contrast:.1f} < {state.min_contrast_stddev:.1f}) -> Ignoriere Frame.")
             if state.target_present:
                 state.target_present = False
-            return False
+            return False, False
 
         bg_visible, bg_percent = state.is_background_visible(frame)
-                
-        # ---> IMMER LOGGEN WAS DIE FARBANALYSE SIEHT <---
         status_str = "WAND (Scheibe weg)" if bg_visible else "SCHEIBE (Aktiv)"
         self.log(state.side, f"🔎 Hintergrund-Check: {bg_percent:.1f}% Wandfarbe -> {status_str} (Limit: {state.min_area}%)")
-        
+
         if bg_visible:
             if state.target_present:
-                # Wir legen die Kamera schlafen, aber wir löschen NICHT das Referenzbild!
                 self.log(state.side, "⚠️ Scheibe außer Sicht -> Pausiere Auswertung...", True)
                 state.target_present = False
-                
-            return False
-            
-        else:
-            if not state.target_present:
-                self.log(state.side, "▶️ Scheibe wieder im Bild -> Setze Auswertung fort.", True)
-                state.target_present = True
-                
-            # Die Scheibe ist da, das Referenzbild vom Start existiert noch. Wir werten einfach aus!
-            return self.detect_new_shot(frame, state.side)
+            return False, False
+
+        if not state.target_present:
+            self.log(state.side, "▶️ Scheibe wieder im Bild -> Setze Auswertung fort.", True)
+            state.target_present = True
+
+        prepared = self._prepare_diff_and_check_sanity(frame, state.side, state)
+        if prepared is None:
+            return False, False
+
+        shot_found = self.detect_new_shot(frame, state.side, _prepared=prepared)
+        return shot_found, True
