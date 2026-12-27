@@ -594,24 +594,27 @@ class TargetTracker:
                 state.target_present = False
                 return  # <--- BLEIBT SO 
             else:
-                if self.ausloeser_durch_erschuetterung:
-                    has_motion = state.check_motion(frame)
-                    if has_motion:
-                        state.still_counter = 0
-                        self.still_buffers[state.side].clear()
-                        if not getattr(state, '_startup_moving', False):
-                            self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
-                            state._startup_moving = True
+                # Startup-Check wartet IMMER auf Stillstand (auch bei ausloeser_durch_erschuetterung = no),
+                # damit Handbewegungen oder einfahrende Scheiben keine unscharfe Referenz erzeugen.
+                has_motion = state.check_motion(frame)
+                if has_motion:
+                    state.still_counter = 0
+                    self.still_buffers[state.side].clear()
+                    if not getattr(state, '_startup_moving', False):
+                        self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
+                        state._startup_moving = True
+                    return
+                else:
+                    state.still_counter += 1
+                    self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
+                    if state.still_counter < state.stillness_frames:
                         return
                     else:
                         state.still_counter += 1
                         self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
                         if state.still_counter < state.stillness_frames:
                             return
-                else:
-                    self.still_buffers[state.side].append(frame.copy())
-                    if len(self.still_buffers[state.side]) < self.still_stack_size:
-                        return
+
 
                 self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
                 self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
@@ -975,45 +978,50 @@ class TargetTracker:
                     self.log("SYSTEM", "▶️ Video-Wiedergabe fortgesetzt (Leertaste).", True)
             return False # Key abfangen
 
-        if raw_key in (2490368, 65362, 2621440, 65364, 2424832, 65361, 2555904, 65363) or key in (ord('w'), ord('a'), ord('s'), ord('d')):
-            current_time = time.time()
-            
-            active_side = None
-            active_fb = None
-            
-            t_left = self.calib_feedback_left['time'] if self.calib_feedback_left else 0
-            t_right = self.calib_feedback_right['time'] if self.calib_feedback_right else 0
-            
-            if current_time - t_left < 15.0 and t_left >= t_right:
-                active_side = 'left'
-                active_fb = self.calib_feedback_left
-            elif current_time - t_right < 15.0:
-                active_side = 'right'
-                active_fb = self.calib_feedback_right
-                
-            if active_side and active_fb:
-                dx, dy = 0, 0
-                if raw_key in (2490368, 65362) or key == ord('w'):   dy = -0.2
-                elif raw_key in (2621440, 65364) or key == ord('s'): dy =  0.2
-                elif raw_key in (2424832, 65361) or key == ord('a'): dx = -0.2
-                elif raw_key in (2555904, 65363) or key == ord('d'): dx =  0.2
-                
-                new_x = round(active_fb['cx'] + dx, 3)
-                new_y = round(active_fb['cy'] + dy, 3)
-                
-                self.sm.set_nullpunkt(active_side, new_x, new_y)
-                
-                active_fb['cx'] = new_x
-                active_fb['cy'] = new_y
-                active_fb['time'] = current_time 
-                
-                for shot in self.sm.shots:
-                    if shot['side'] == active_side:
-                        new_score, raw_score = self.sm.calculate_score(active_side, shot['pos'][0], shot['pos'][1])
-                        shot['score'] = new_score
-                        shot['raw_score'] = raw_score
-                        
-                self.log("SYSTEM", f"🎯 Zentrum {active_side.upper()} feinjustiert: X:{new_x:.3f} Y:{new_y:.3f}", True)
+        # Zentrum-Feinjustierung (IMMER aktiv): WASD = Links, Pfeiltasten = Rechts
+        arrow_map = {
+            2490368: (0.0, -0.2), 65362: (0.0, -0.2),  # Hoch (Win / Linux)
+            2621440: (0.0,  0.2), 65364: (0.0,  0.2),  # Runter
+            2424832: (-0.2, 0.0), 65361: (-0.2, 0.0),  # Links
+            2555904: ( 0.2, 0.0), 65363: ( 0.2, 0.0),  # Rechts
+        }
+        wasd_map = {
+            ord('w'): (0.0, -0.2), ord('W'): (0.0, -0.2),
+            ord('s'): (0.0,  0.2), ord('S'): (0.0,  0.2),
+            ord('a'): (-0.2, 0.0), ord('A'): (-0.2, 0.0),
+            ord('d'): ( 0.2, 0.0), ord('D'): ( 0.2, 0.0),
+        }
+
+        active_side = None
+        active_fb = None
+        dx, dy = 0.0, 0.0
+
+        if raw_key in arrow_map and self.nutze_kamera_rechts:
+            active_side = 'right'
+            active_fb = self.calib_feedback_right
+            dx, dy = arrow_map[raw_key]
+        elif key in wasd_map and self.nutze_kamera_links:
+            active_side = 'left'
+            active_fb = self.calib_feedback_left
+            dx, dy = wasd_map[key]
+
+        if active_side and active_fb:
+            new_x = round(active_fb['cx'] + dx, 3)
+            new_y = round(active_fb['cy'] + dy, 3)
+
+            self.sm.set_nullpunkt(active_side, new_x, new_y)
+
+            active_fb['cx'] = new_x
+            active_fb['cy'] = new_y
+            active_fb['time'] = time.time()  # Weckt die 15s-Orientierungsringe sofort wieder auf
+
+            for shot in self.sm.shots:
+                if shot['side'] == active_side:
+                    new_score, raw_score = self.sm.calculate_score(active_side, shot['pos'][0], shot['pos'][1])
+                    shot['score'] = new_score
+                    shot['raw_score'] = raw_score
+
+            self.log("SYSTEM", f"🎯 Zentrum {active_side.upper()} feinjustiert: X:{new_x:.3f} Y:{new_y:.3f}", True)
 
         return False
 
