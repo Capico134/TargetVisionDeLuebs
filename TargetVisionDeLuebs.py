@@ -1868,7 +1868,7 @@ class TargetTracker:
                 self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
                 self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
             
-            if time.time() - blink_timer > 0.3:
+            if time.time() - blink_timer > 0.5:
                 blink_state = not blink_state
                 blink_timer = time.time()
             

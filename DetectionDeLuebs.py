@@ -119,20 +119,6 @@ class TargetDetector:
         self.verschiebungskorrektur = self.config.getboolean('Erkennung', 'verschiebungskorrektur', fallback=False)
         # --------------------------------------------------
 
-    ##ACHTUNG NUR ÜBERGANG!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-    #@property
-    #def lens_cache(self):
-    #    """Übergangs-Kompatibilität für LaborContext (entfällt in Schritt 4)."""
-    #    return {
-    #        side: {
-    #            'korr': opt.korr, 'korr_r4': opt.korr_r4,
-    #            'lens_cx': opt.lens_cx, 'lens_cy': opt.lens_cy,
-    #            'r_limit_mm': opt.r_limit_mm,
-    #            'px_x': opt.px_x, 'px_y': opt.px_y,
-    #        }
-    #        for side, opt in self.optics.items()
-    #    }
-    
     def save_debug_image(self, name, image):
         # Der Live-Manager schiebt das Bild in die Warteschlange.
         # Der DummyManager (Labor) blockiert oder speichert physisch.
@@ -783,39 +769,6 @@ class TargetDetector:
         cv2.circle(circle_mask_highres, (sub_cx, sub_cy), sub_r, 255, -1, cv2.LINE_8, shift=shift_bits)
         
 
-        ##A)
-        ##scaled_cx = int(round(local_cx * scale))
-        ##scaled_cy = int(round(local_cy * scale))
-        ##B)
-        ##scaled_cx = int(round((local_cx + 0.5) * scale - 0.5))
-        ##scaled_cy = int(round((local_cy + 0.5) * scale - 0.5))		  
-        ##C)
-        ##scaled_cx = int(round((local_cx ) * scale - 0.5))
-        ##scaled_cy = int(round((local_cy ) * scale - 0.5))	
-        ##D)
-        ##scaled_cx = int(round((local_cx ) * scale - 0.7071))
-        ##scaled_cy = int(round((local_cy ) * scale - 0.7071))	        
-        ##F)
-        #scaled_cx = int(round((local_cx ) * scale - 0.501))
-        #scaled_cy = int(round((local_cy ) * scale - 0.501))
-        #scaled_r = int(round(radius * scale))
-        #cv2.circle(circle_mask_highres, (scaled_cx, scaled_cy), scaled_r, 255, -1, cv2.LINE_8)
-        
-        #pixels_in_circle = cv2.countNonZero(circle_mask_highres)
-        #if pixels_in_circle == 0: 
-        #    if export_details: return 0.0, 0.0, 0.0, None
-        #    return 0.0, 0.0, 0.0
-        ## 5. Echte, binäre Schnittmengen bilden (0 oder 255)
-        #intersection_new = cv2.bitwise_and(circle_mask_highres, roi_new_highres)
-        #intersection_raw = cv2.bitwise_and(circle_mask_highres, roi_raw_highres)
-        #pixels_in_new = cv2.countNonZero(intersection_new)
-        #pixels_in_raw = cv2.countNonZero(intersection_raw)
-        #coverage_new = (pixels_in_new / pixels_in_circle) * 100.0
-        #coverage_raw = (pixels_in_raw / pixels_in_circle) * 100.0
-        #weight_new = 1.0 - self.gesamt_anteil_am_200score
-        #total_score = 2.0 * ((coverage_new * weight_new) + (coverage_raw * self.gesamt_anteil_am_200score))
-        
-       
         # 5. Echte, binäre Schnittmengen bilden (0 oder 255)
         intersection_new = cv2.bitwise_and(circle_mask_highres, roi_new_highres)
         intersection_raw = cv2.bitwise_and(circle_mask_highres, roi_raw_highres)

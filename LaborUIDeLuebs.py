@@ -300,26 +300,26 @@ class LaborUIBuilder:
         
         self.app.lbl_image.bind('<Motion>', self.app.on_mouse_move)
         self.app.lbl_image.bind('<Leave>', self.app.on_mouse_leave)
-        self.app.lbl_image.bind('<MouseWheel>', self.app.on_mouse_scroll)
-        self.app.lbl_image.bind('<Button-4>', self.app.on_mouse_scroll)
-        self.app.lbl_image.bind('<Button-5>', self.app.on_mouse_scroll)
+        self.app.lbl_image.bind('<MouseWheel>', self.app.nav_ctrl.on_mouse_scroll)
+        self.app.lbl_image.bind('<Button-4>', self.app.nav_ctrl.on_mouse_scroll)
+        self.app.lbl_image.bind('<Button-5>', self.app.nav_ctrl.on_mouse_scroll)
         
         # Standard Drag & Drop (Verschieben)
-        self.app.lbl_image.bind('<ButtonPress-1>', self.app.on_drag_start)
-        self.app.lbl_image.bind('<B1-Motion>', self.app.on_drag_motion)
-        self.app.lbl_image.bind('<ButtonRelease-1>', self.app.on_drag_stop)
+        self.app.lbl_image.bind('<ButtonPress-1>', self.app.nav_ctrl.on_drag_start)
+        self.app.lbl_image.bind('<B1-Motion>', self.app.nav_ctrl.on_drag_motion)
+        self.app.lbl_image.bind('<ButtonRelease-1>', self.app.nav_ctrl.on_drag_stop)
         
         # ---> DER FIX: Wir zwingen Tkinter, beim Box-Zoom NUR die speziellen Funktionen aufzurufen 
         # und ignorieren die normalen Motion-Events komplett! <---
-        self.app.lbl_image.bind('<Control-ButtonPress-1>', self.app.on_zoom_box_start)
-        self.app.lbl_image.bind('<Shift-ButtonPress-1>', self.app.on_zoom_box_start)
-        self.app.lbl_image.bind('<Control-B1-Motion>', self.app.on_zoom_box_motion)
-        self.app.lbl_image.bind('<Shift-B1-Motion>', self.app.on_zoom_box_motion)
-        self.app.lbl_image.bind('<Control-ButtonRelease-1>', self.app.on_zoom_box_stop)
-        self.app.lbl_image.bind('<Shift-ButtonRelease-1>', self.app.on_zoom_box_stop)
+        self.app.lbl_image.bind('<Control-ButtonPress-1>', self.app.nav_ctrl.on_zoom_box_start)
+        self.app.lbl_image.bind('<Shift-ButtonPress-1>', self.app.nav_ctrl.on_zoom_box_start)
+        self.app.lbl_image.bind('<Control-B1-Motion>', self.app.nav_ctrl.on_zoom_box_motion)
+        self.app.lbl_image.bind('<Shift-B1-Motion>', self.app.nav_ctrl.on_zoom_box_motion)
+        self.app.lbl_image.bind('<Control-ButtonRelease-1>', self.app.nav_ctrl.on_zoom_box_stop)
+        self.app.lbl_image.bind('<Shift-ButtonRelease-1>', self.app.nav_ctrl.on_zoom_box_stop)
         
-        self.app.lbl_image.bind('<Button-3>', self.app.reset_view)
-        self.app.lbl_image.bind('<Button-2>', self.app.center_on_last_shot)
+        self.app.lbl_image.bind('<Button-3>', self.app.nav_ctrl.reset_view)
+        self.app.lbl_image.bind('<Button-2>', self.app.nav_ctrl.center_on_last_shot)
         
         self.app.log_container = tk.Frame(self.app.paned_window)
         self.app.log_text = tk.Text(self.app.log_container, height=12, bg="#1e1e1e", fg="#00ff00", font=("Consolas", 10))
@@ -706,7 +706,7 @@ class LaborUIBuilder:
                 return # WICHTIG: Danach abbrechen, damit ESC hier nicht andere Overlays schließt!
             
             # 2. Reguläres Verhalten für den Rest des Programms
-            self.app.abort_zoom_box(event)
+            self.app.nav_ctrl.abort_zoom_box(event)
             
             if hasattr(self.app, 'clear_var_mode'):
                 self.app.clear_var_mode()

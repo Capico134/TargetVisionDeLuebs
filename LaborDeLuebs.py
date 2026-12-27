@@ -177,12 +177,12 @@ class LaborApp:
         # =========================================================================
         if hasattr(self, 'img_container'):
             # 1. Rechtsklick (Auto-Fit) auf dem nackten Hintergrund
-            self.img_container.bind("<Button-3>", self.reset_view)
+            self.img_container.bind("<Button-3>", self.nav_ctrl.reset_view)
             
             # 2. Panning-Rettungsanker: Erlaubt das "Zurückziehen" des Bildes ins Sichtfeld!
-            self.img_container.bind("<ButtonPress-1>", self.on_drag_start)
-            self.img_container.bind("<B1-Motion>", self.on_drag_motion)
-            self.img_container.bind("<ButtonRelease-1>", self.on_drag_stop)
+            self.img_container.bind("<ButtonPress-1>", self.nav_ctrl.on_drag_start)
+            self.img_container.bind("<B1-Motion>", self.nav_ctrl.on_drag_motion)
+            self.img_container.bind("<ButtonRelease-1>", self.nav_ctrl.on_drag_stop)
         
         # ---> NEU: Initialisierung für das Blink-Overlay <---
         self.blink_state = True
@@ -316,7 +316,7 @@ class LaborApp:
         """Wird aufgerufen, wenn man zwischen Links/Rechts umschaltet."""
         self.current_index = 0 # Zurück auf Start!
         self.update_calib_sliders() 
-        #self.auto_zoom_and_center() # <--- NEU: Beim Seitenwechsel direkt wieder zentrieren!
+        #self.nav_ctrl.auto_zoom_and_center() # <--- NEU: Beim Seitenwechsel direkt wieder zentrieren!
         self.process_and_display()
 
     def _orig_sort_key(self, filename):
@@ -699,7 +699,7 @@ class LaborApp:
             self.update_calib_sliders() # <--- NEU: Initiales Füllen der Slider nach dem Laden!
             
             # ---> NEU: Auto-Zoom und Zentrierung vor dem ersten Zeichnen <---
-            self.auto_zoom_and_center()
+            self.nav_ctrl.auto_zoom_and_center()
             
             # 1. ZUERST BILD LADEN UND LOG LÖSCHEN
             self.process_and_display()
@@ -1053,17 +1053,17 @@ class LaborApp:
         self.labor_context.apply_to_live(self)
 
     # ---> DELEGATION AN DEN NAVIGATION-CONTROLLER <---
-    def on_zoom_box_start(self, event): return self.nav_ctrl.on_zoom_box_start(event)
-    def on_zoom_box_motion(self, event): return self.nav_ctrl.on_zoom_box_motion(event)
-    def on_zoom_box_stop(self, event): return self.nav_ctrl.on_zoom_box_stop(event)
-    def abort_zoom_box(self, event=None): return self.nav_ctrl.abort_zoom_box(event)
-    def on_drag_start(self, event): return self.nav_ctrl.on_drag_start(event)
-    def on_drag_motion(self, event): return self.nav_ctrl.on_drag_motion(event)
-    def on_drag_stop(self, event): return self.nav_ctrl.on_drag_stop(event)
-    def reset_view(self, event=None): return self.nav_ctrl.reset_view(event)
-    def center_on_last_shot(self, event=None): return self.nav_ctrl.center_on_last_shot(event)
-    def auto_zoom_and_center(self): return self.nav_ctrl.auto_zoom_and_center()
-    def on_mouse_scroll(self, event): return self.nav_ctrl.on_mouse_scroll(event)
+    #def on_zoom_box_start(self, event): return self.nav_ctrl.on_zoom_box_start(event)
+    #def on_zoom_box_motion(self, event): return self.nav_ctrl.on_zoom_box_motion(event)
+    #def on_zoom_box_stop(self, event): return self.nav_ctrl.on_zoom_box_stop(event)
+    #def abort_zoom_box(self, event=None): return self.nav_ctrl.abort_zoom_box(event)
+    #def on_drag_start(self, event): return self.nav_ctrl.on_drag_start(event)
+    #def on_drag_motion(self, event): return self.nav_ctrl.on_drag_motion(event)
+    #def on_drag_stop(self, event): return self.nav_ctrl.on_drag_stop(event)
+    #def reset_view(self, event=None): return self.nav_ctrl.reset_view(event)
+    #def center_on_last_shot(self, event=None): return self.nav_ctrl.center_on_last_shot(event)
+    #def auto_zoom_and_center(self): return self.nav_ctrl.auto_zoom_and_center()
+    #def on_mouse_scroll(self, event): return self.nav_ctrl.on_mouse_scroll(event)
     # ---> DELEGATION AN DEN PLAYBACK-CONTROLLER <---
     def prev_shot(self): return self.play_ctrl.prev_shot()
     def next_shot(self): return self.play_ctrl.next_shot()

@@ -964,6 +964,34 @@ class TargetVisionRenderer:
         cv2.putText(combined_view, f"FPS: {int(self.fps)}", (fps_x, fps_y), 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, (130, 180, 255), 1, cv2.LINE_AA)
     
+        
+        # =========================================================================
+        # ---> Gekoppelter Einzel-Modus: Farbsynchron blinkendes L / R unten rechts <---
+        # =========================================================================
+        if coupled and self.single_view_active:
+            show_indicator = (not blink_state) if show_left else blink_state
+            if show_indicator:
+                side_char = "L" if show_left else "R"
+                side_color = (255, 100, 0) if show_left else (0, 0, 255)  # BGR: Treffer-Blau (L) / Treffer-Rot (R)
+                outline_color = (0, 0, 0)  # Weiß (oder (0, 0, 0) für Schwarz)
+
+                font_ind = cv2.FONT_HERSHEY_SIMPLEX
+                scale_ind = 1.4
+                thick_ind = 3
+                (iw, ih), _ = cv2.getTextSize(side_char, font_ind, scale_ind, thick_ind)
+
+                ind_x = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x) - iw - 15
+                ind_y = cv_h - bar_h - 12
+
+                r = 2
+                for ox, oy in ((-r, 0), (r, 0), (0, -r), (0, r), (-r, -r), (r, -r), (-r, r), (r, r)):
+                    cv2.putText(combined_view, side_char, (ind_x + ox, ind_y + oy), font_ind, scale_ind, outline_color, thick_ind, cv2.LINE_AA)
+
+                cv2.putText(combined_view, side_char, (ind_x, ind_y), font_ind, scale_ind, side_color, thick_ind, cv2.LINE_AA)
+        
+        
+        #=======================
+        
         cv2.imshow(self.tracker.window_name, combined_view)
         
         return combined_view
