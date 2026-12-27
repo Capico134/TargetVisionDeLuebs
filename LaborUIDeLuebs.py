@@ -43,21 +43,52 @@ class ToolTip:
             self.hide_id = None
             
     def show(self):
-        if self.tip_window or not self.text: return
-        x, y, cx, cy = self.widget.bbox("insert")
-        x += self.widget.winfo_rootx() + 45
-        y += self.widget.winfo_rooty() + 30
-        
-        self.tip_window = tw = tk.Toplevel(self.widget)
+        if self.tip_window or not self.text:
+            return
+
+        widget = self.widget
+        x = widget.winfo_rootx()
+        y = widget.winfo_rooty() + widget.winfo_height() + 6
+
+        self.tip_window = tw = tk.Toplevel(widget)
         tw.wm_overrideredirect(True)
-        tw.attributes('-topmost', True) 
-        tw.wm_geometry(f"+{x}+{y}")
-        
-        label = tk.Label(tw, text=self.text, justify=tk.LEFT,
-                         background="#ffffe0", relief=tk.SOLID, borderwidth=1,
-                         font=("Arial", 10), wraplength=350, padx=5, pady=5)
+        tw.attributes("-topmost", True)
+
+        label = tk.Label(
+            tw,
+            text=self.text,
+            justify=tk.LEFT,
+            background="#ffffe0",
+            relief=tk.SOLID,
+            borderwidth=1,
+            font=("Arial", 10),
+            wraplength=350,
+            padx=6,
+            pady=6,
+        )
         label.pack()
-        
+
+        tw.update_idletasks()
+        tip_w = tw.winfo_reqwidth()
+        tip_h = tw.winfo_reqheight()
+
+        screen_w = widget.winfo_screenwidth()
+        screen_h = widget.winfo_screenheight()
+
+        # Falls unten kein Platz mehr ist, oberhalb des Buttons anzeigen
+        if y + tip_h > screen_h - 8:
+            alt_y = widget.winfo_rooty() - tip_h - 6
+            if alt_y >= 8:
+                y = alt_y
+
+        # Horizontal im sichtbaren Bereich halten
+        if x + tip_w > screen_w - 8:
+            x = max(8, screen_w - tip_w - 8)
+        if x < 8:
+            x = 8
+
+        tw.wm_geometry(f"+{int(x)}+{int(y)}")
+
         tw.bind("<Enter>", self.enter_tooltip)
         tw.bind("<Leave>", self.leave_tooltip)
         label.bind("<Enter>", self.enter_tooltip)
