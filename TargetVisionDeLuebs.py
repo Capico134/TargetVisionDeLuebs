@@ -150,6 +150,87 @@ class TargetTracker:
         _, response = cv2.phaseCorrelate(g_ref, g_cur, window=hann)
         return float(response)
 
+    def _activate_reference(self, side, clean_frame, log_msg, is_relay=False):
+        """Zentrale Stelle: Speichert Referenzbild, aktualisiert Nullpunkt/Feedback und schaltet die Seite scharf."""
+        state = self.sm.state_left if side == 'left' else self.sm.state_right
+        fb = self.detector.set_reference_image(clean_frame, side)
+        if fb:
+            if side == 'left':
+                self.calib_feedback_left = fb
+            else:
+                self.calib_feedback_right = fb
+            self.sm.set_nullpunkt(side, fb['cx'], fb['cy'])
+
+        state.is_initialized = True
+        state.target_present = True
+        if is_relay:
+            self.active_relay_side = side
+        self.active_view_side = side
+        self.log(side, log_msg, True)
+
+    def _handle_eval_result(self, side, frame, shot_found, frame_valid,
+                            gentle_view_switch=False, update_freeze=True, flush=True):
+        """Zentrale Stelle: Steuert Anzeige-Regie (active_view_side), Freeze-Puffer und Treffer-Zoom nach Auswertung."""
+        if gentle_view_switch:
+            # Dauer-Scan (ausloeser = no): Nur umschalten bei Treffer oder wenn Gegenseite leer ist
+            if shot_found:
+                self.active_view_side = side
+            elif frame_valid and self.active_view_side != side:
+                other_state = self.sm.state_left if side == 'right' else self.sm.state_right
+                if not (other_state and other_state.target_present):
+                    self.active_view_side = side
+        elif frame_valid:
+            self.active_view_side = side
+
+        if shot_found:
+            zoom_frame = self._get_shifted_frame(frame, side)
+            if update_freeze:
+                if side == 'left':
+                    self.last_frame_l = zoom_frame
+                else:
+                    self.last_frame_r = zoom_frame
+            self.renderer.trigger_zoom(side, zoom_frame)
+            if flush:
+                self.flush_camera_buffers(2)
+
+    def _resolve_display_frame(self, side, live_frame, now, split_live_preview=True):
+        """Bestimmt das finale Anzeigebild für eine Seite in klarer Prioritäten-Reihenfolge."""
+        is_relay = getattr(self, 'is_shared_relay_source', False)
+        single_view = getattr(self.renderer, 'single_view_active', False)
+
+        fb = self.calib_feedback_left if side == 'left' else self.calib_feedback_right
+        ref_img = self.detector.ref_left if side == 'left' else self.detector.ref_right
+        last_img = self.last_frame_l if side == 'left' else self.last_frame_r
+
+        # Prio 1: Zentrum-Feinjustierung / Referenz-Check (Variante B, 6 s)
+        if (
+            fb
+            and (now - fb['time'] < self.CALIB_FEEDBACK_DURATION)
+            and ref_img is not None
+            and not self.renderer.zoom_animation.get(side)
+        ):
+            return ref_img
+
+        # Prio 2: Relais-Modus im Split-View – wartende Gegenseite zeigt während Fahrt live den Stream
+        other_side = 'right' if side == 'left' else 'left'
+        if (
+            split_live_preview
+            and is_relay
+            and self.sm.state_left
+            and self.sm.state_left.is_moving
+            and not single_view
+            and self.active_relay_side == other_side
+            and live_frame is not None
+        ):
+            return live_frame
+
+        # Prio 3: Freeze-Puffer (Relais-Modus oder Einzel-Ansicht bei 2 getrennten Kameras)
+        if is_relay or single_view:
+            return last_img if last_img is not None else live_frame
+
+        # Prio 4: Standard (Split-Ansicht bei 2 getrennten Kameras -> Live-Bild inkl. Shift)
+        return self._get_shifted_frame(live_frame, side)
+
     def process_relay_frame(self, frame_l, frame_r):
         """Steuert Bewegung, 6-Frame-Stacking und Kamera-Weiche für einen geteilten Relais-Stream."""
         if frame_l is None or frame_r is None:
@@ -204,26 +285,19 @@ class TargetTracker:
         if forced in ('left', 'right'):
             self.forced_relay_ref_side = None
             clean_f = clean_l if forced == 'left' else clean_r
-            state_f = st_l if forced == 'left' else st_r
-            fb = self.detector.set_reference_image(clean_f, forced)
-            if fb:
-                if forced == 'left': self.calib_feedback_left = fb
-                else: self.calib_feedback_right = fb
-            state_f.is_initialized = True
-            state_f.target_present = True
-            self.active_relay_side = forced
-            self.active_view_side = forced
-            self.log(forced, f"✅ NEUE REFERENZ AKTIV ({forced.upper()}): Manuell über Reset übernommen!", True)
+            self._activate_reference(
+                forced, clean_f,
+                f"✅ NEUE REFERENZ AKTIV ({forced.upper()}): Manuell über Reset übernommen!",
+                is_relay=True
+            )
             return
 
-        if not st_l.is_initialized:  # <--- BLEIBT SO
-            fb = self.detector.set_reference_image(clean_l, 'left')
-            if fb: self.calib_feedback_left = fb
-            st_l.is_initialized = True
-            st_l.target_present = True
-            self.active_relay_side = 'left'
-            self.active_view_side = 'left'
-            self.log("LEFT", "✅ NEUE REFERENZ AKTIV (LINKS): Bild gespeichert & Auswertung scharf!", True)
+        if not st_l.is_initialized:
+            self._activate_reference(
+                'left', clean_l,
+                "✅ NEUE REFERENZ AKTIV (LINKS): Bild gespeichert & Auswertung scharf!",
+                is_relay=True
+            )
             return
 
         conf_l = self._ref_confidence(clean_l, self.detector.ref_left)
@@ -232,19 +306,14 @@ class TargetTracker:
             if conf_l >= CONF_MIN:
                 self.active_relay_side = 'left'
                 shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_l, st_l)
-                if frame_valid:
-                    self.active_view_side = 'left'
-                if shot_found:
-                    self.renderer.trigger_zoom('left', self._get_shifted_frame(clean_l, 'left'))
+                self._handle_eval_result('left', clean_l, shot_found, frame_valid, update_freeze=False, flush=False)
             else:
-                fb = self.detector.set_reference_image(clean_r, 'right')
-                if fb: self.calib_feedback_right = fb
-                st_r.is_initialized = True
-                st_r.target_present = True
-                self.active_relay_side = 'right'
-                self.active_view_side = 'right'
-                self.log("RIGHT", f"✅ NEUE REFERENZ AKTIV (RECHTS): Relais erkannt (Ref-L {conf_l*100:.1f}%) – Auswertung scharf!", True)
-            return  # <--- BLEIBT SO
+                self._activate_reference(
+                    'right', clean_r,
+                    f"✅ NEUE REFERENZ AKTIV (RECHTS): Relais erkannt (Ref-L {conf_l*100:.1f}%) – Auswertung scharf!",
+                    is_relay=True
+                )
+            return
 
         print(
             f"[RELAIS-WEICHE] Stabil nach {st_l.stillness_frames} Frames | "
@@ -265,11 +334,7 @@ class TargetTracker:
 
         self.log(winner, f"🔀 Relais-Weiche -> {winner.upper()} (L:{conf_l*100:.1f}% | R:{conf_r*100:.1f}%)")
         shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_win, state_win)
-        if frame_valid:
-            self.active_view_side = winner
-        if shot_found:
-            self.renderer.trigger_zoom(winner, self._get_shifted_frame(clean_win, winner))
-            self.flush_camera_buffers(2)
+        self._handle_eval_result(winner, clean_win, shot_found, frame_valid, update_freeze=False, flush=True)
             
 
     def _background_camera_init(self):
@@ -570,23 +635,22 @@ class TargetTracker:
         return np.clip((acc / len(valid)) + 0.5, 0, 255).astype(np.uint8)  # <--- BLEIBT SO
     
     def process_camera(self, frame, state):
-        if frame is None: return
+        if frame is None:
+            return
 
         # Zoom-Blocker prüft im Renderer
-        anim = self.renderer.zoom_animation.get(state.side)  # <--- BLEIBT SO
+        anim = self.renderer.zoom_animation.get(state.side)
         if anim:
             if time.time() - anim['start_time'] < anim['duration']:
-                return  
+                return
             self.renderer.zoom_animation[state.side] = None
             if self.ausloeser_durch_erschuetterung:
                 state.is_moving = True
                 state.still_counter = 0
                 self.still_buffers[state.side].clear()
 
-        war_vorher_da = state.target_present
-
         # =====================================================================
-        # ---> DER NEUE, STILLE & BEWEGUNGS-SICHERE STARTUP-CHECK <---
+        # STARTUP-CHECK (wartet IMMER auf Signal, Scheibe & Stillstand)
         # =====================================================================
         if not state.is_initialized:
             signal_lost, contrast = state.is_signal_lost(frame)
@@ -596,183 +660,70 @@ class TargetTracker:
                     state._is_signal_lost_logged = True
                 return
             state._is_signal_lost_logged = False
-                
+
             bg_visible, bg_percent = state.is_background_visible(frame)
-            
-            # --- Im Startup-Check (if not state.is_initialized:) ---
-            if bg_visible:  # <--- BLEIBT SO
+            if bg_visible:
                 self.still_buffers[state.side].clear()
                 if not getattr(state, '_is_waiting', False):
                     self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
                     self.log(state.side, f"⏸️ RESET/START WARTET: Keine Scheibe im Bild (Wand {bg_percent:.1f}%) – warte auf Einfahren...", True)
-                    state._is_waiting = True 
+                    state._is_waiting = True
                 state.target_present = False
-                return  # <--- BLEIBT SO 
-            else:
-                # Startup-Check wartet IMMER auf Stillstand (auch bei ausloeser_durch_erschuetterung = no),
-                # damit Handbewegungen oder einfahrende Scheiben keine unscharfe Referenz erzeugen.
-                has_motion = state.check_motion(frame)
-                if has_motion:
-                    state.still_counter = 0
-                    self.still_buffers[state.side].clear()
-                    if not getattr(state, '_startup_moving', False):
-                        self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
-                        state._startup_moving = True
-                    return
-                else:
-                    state.still_counter += 1
-                    self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
-                    if state.still_counter < state.stillness_frames:
-                        return
-                    else:
-                        state.still_counter += 1
-                        self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
-                        if state.still_counter < state.stillness_frames:
-                            return
-
-
-                self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
-                self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
-                state.target_present = True
-                state._is_waiting = False 
-                state._startup_moving = False
-                
-                clean_ref = self._get_stacked_frame(state.side, frame)  # <--- BLEIBT SO
-                feedback = self.detector.set_reference_image(clean_ref, state.side)
-                if feedback:
-                    if state.side == 'left': 
-                        self.calib_feedback_left = feedback
-                    else: 
-                        self.calib_feedback_right = feedback
-                    # ---> ELA FIX: Sag dem StateManager sofort, was Sache ist! <---
-                    self.sm.set_nullpunkt(state.side, feedback['cx'], feedback['cy'])
-                
-                self.log(state.side, f"✅ NEUE REFERENZ AKTIV ({state.side.upper()}): Gespeichert & Auswertung scharf!", True)
-                self.log(state.side, "-" * 60)  # <--- BLEIBT SO
-                state.is_initialized = True
-                self.active_view_side = state.side
                 return
 
+            if state.check_motion(frame):
+                state.still_counter = 0
+                self.still_buffers[state.side].clear()
+                if not getattr(state, '_startup_moving', False):
+                    self.log(state.side, "STARTUP-CHECK: Scheibe erkannt, bremst ab... Warte auf Stillstand.", True)
+                    state._startup_moving = True
+                return
+
+            state.still_counter += 1
+            self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
+            if state.still_counter < state.stillness_frames:
+                return
+
+            self.log(state.side, f"STARTUP-CHECK: Hintergrund zu {bg_percent:.1f}% sichtbar.")
+            self.log(state.side, "Status: Scheibe stabil! Speichere Initial-Referenz.", True)
+            state._is_waiting = False
+            state._startup_moving = False
+
+            clean_ref = self._get_stacked_frame(state.side, frame)
+            self._activate_reference(
+                state.side, clean_ref,
+                f"✅ NEUE REFERENZ AKTIV ({state.side.upper()}): Gespeichert & Auswertung scharf!"
+            )
+            self.log(state.side, "-" * 60)
+            return
+
+        # =====================================================================
+        # NORMALBETRIEB: Erschütterungs-Auslöser vs. Dauer-Scan
+        # =====================================================================
         if self.ausloeser_durch_erschuetterung:
-            has_motion = state.check_motion(frame)
-            if has_motion:
+            if state.check_motion(frame):
                 if not state.is_moving:
                     self.log(state.side, "Bewegung (Erschütterung/Fahrt) gestartet.", True)
                 state.is_moving = True
                 state.still_counter = 0
                 self.still_buffers[state.side].clear()
-            else:
-                if state.is_moving:
-                    state.still_counter += 1
-                    self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
-                    if state.still_counter >= state.stillness_frames:
-                        state.is_moving = False
-                        self.log(state.side, "Bewegung beendet (Bild stabil).")
-                        
-                        clean_frame = self._get_stacked_frame(state.side, frame)
-                        shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_frame, state)
-                        if frame_valid:
-                            self.active_view_side = state.side
-                        if shot_found:
-                            #zoom_frame = self._get_shifted_frame(frame, state.side)
-                            zoom_frame = self._get_shifted_frame(clean_frame, state.side)
-                            if state.side == 'left': self.last_frame_l = zoom_frame
-                            else: self.last_frame_r = zoom_frame
-                            self.renderer.trigger_zoom(state.side, zoom_frame)
-                            self.flush_camera_buffers(2)
-                        self.log(state.side, "-" * 60)
+            elif state.is_moving:
+                state.still_counter += 1
+                self._collect_still_frame(state.side, frame, state.still_counter, state.stillness_frames)
+                if state.still_counter >= state.stillness_frames:
+                    state.is_moving = False
+                    self.log(state.side, "Bewegung beendet (Bild stabil).")
+
+                    clean_frame = self._get_stacked_frame(state.side, frame)
+                    shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_frame, state)
+                    self._handle_eval_result(state.side, clean_frame, shot_found, frame_valid)
+                    self.log(state.side, "-" * 60)
         else:
             current_time = time.time()
             if current_time - state.last_scan_time > 1.5:
                 state.last_scan_time = current_time
-                
                 shot_found, frame_valid = self.detector.check_background_and_evaluate(frame, state)
-                if shot_found:
-                    self.active_view_side = state.side
-                elif frame_valid and self.active_view_side != state.side:
-                    other_state = self.sm.state_left if state.side == 'right' else self.sm.state_right
-                    if not (other_state and other_state.target_present):
-                        self.active_view_side = state.side
-                if shot_found:
-                    zoom_frame = self._get_shifted_frame(frame, state.side)
-                    if state.side == 'left': self.last_frame_l = zoom_frame
-                    else: self.last_frame_r = zoom_frame
-                    self.renderer.trigger_zoom(state.side, zoom_frame)
-                    self.flush_camera_buffers(2)
-                #if shot_found: 
-                #    # ---> ELA FIX: Zoom-Bild ebenfalls verschieben! <---
-                #    dx, dy = self.detector.last_shift.get(state.side, (0, 0))
-                #    if dx != 0 or dy != 0:
-                #        zoom_frame = self.detector._shift_image_exact(frame, dx, dy)
-                #    else:
-                #        zoom_frame = frame
-                #    self.renderer.trigger_zoom(state.side, zoom_frame)
-                #    self.flush_camera_buffers(2)
-
-        ## ---> ELA FIX: Hat die Engine die Scheibe gerade in diesem Moment neu erkannt? <---
-        #if state.target_present and not war_vorher_da:
-        #    feedback = getattr(state, 'latest_feedback', None)
-        #    if feedback:
-        #        feedback['time'] = time.time()  # Startet die 15-Sekunden-Anzeige
-        #        if state.side == 'left': 
-        #            self.calib_feedback_left = feedback
-        #        else: 
-        #            self.calib_feedback_right = feedback
-        #    state.latest_feedback = None
-
-#    def read_frames(self):
-#        frame_l, frame_r = None, None
-#        
-#        # SCHRITT 1: Beide Kameras fast zeitgleich anweisen, den Sensor "einzufrieren" (grab)
-#        # Das geht blitzschnell und blockiert nicht die vollen 33ms!
-#        if self.nutze_kamera_links and self.cap_left: 
-#            self.cap_left.grab()
-#        if self.nutze_kamera_rechts and self.cap_right: 
-#            self.cap_right.grab()
-#            
-#        # SCHRITT 2: Die eingefrorenen Bilder nacheinander abholen und decodieren (retrieve)
-#        if self.nutze_kamera_links and self.cap_left: 
-#            ret_l, raw_l = self.cap_left.retrieve()
-#            frame_l = self.apply_crop(raw_l, 'left') if ret_l else None
-#            
-#        if self.nutze_kamera_rechts and self.cap_right: 
-#            ret_r, raw_r = self.cap_right.retrieve()
-#            frame_r = self.apply_crop(raw_r, 'right') if ret_r else None
-#            
-#        return frame_l, frame_r
-#
-#    def flush_camera_buffers(self, frames_to_drop=5):
-#        for _ in range(frames_to_drop):
-#            if self.nutze_kamera_links and self.cap_left: self.cap_left.grab()
-#            if self.nutze_kamera_rechts and self.cap_right: self.cap_right.grab()
-#            # Hier brauchen wir retrieve() gar nicht, weil wir die Bilder ja eh wegwerfen!
-#
-    # def _smart_set(self, cap, prop, target_value): #BRAUCHEN WIR DIE HIER???
-    #     """Setzt einen OpenCV-Parameter nur, wenn er abweicht, um irrelevante USB-Neustarts zu verhindern."""
-    #     if cap.get(prop) != target_value:
-    #         cap.set(prop, target_value)
-    
-#    def _set_camera_exposure(self, cap, belichtung_str):
-#        """Erzwingt zuverlässig das Setzen der Belichtung (mit Smart-Check)."""
-#        if not cap or not cap.isOpened() or belichtung_str == 'Standard':
-#            return
-#            
-#        auto_mode_val = 1 if self.is_windows else 3
-#        manual_mode_val = 0 if self.is_windows else 1
-#            
-#        if belichtung_str == 'Auto':
-#            self._smart_set(cap, cv2.CAP_PROP_AUTO_EXPOSURE, auto_mode_val)
-#        else:
-#            try:
-#                exp_val = int(belichtung_str)
-#                # Nur in den manuellen Modus zwingen, falls sie noch auf Auto steht
-#                if cap.get(cv2.CAP_PROP_AUTO_EXPOSURE) != manual_mode_val:
-#                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, manual_mode_val)
-#                    time.sleep(0.05)
-#                
-#                self._smart_set(cap, cv2.CAP_PROP_EXPOSURE, exp_val)
-#            except ValueError:
-#                pass
+                self._handle_eval_result(state.side, frame, shot_found, frame_valid, gentle_view_switch=True)
 
     def apply_handover(self, zip_path):
         package = self.dm.import_match_package(zip_path)
@@ -1925,85 +1876,36 @@ class TargetTracker:
                     self.process_camera(frame_r, self.sm.state_right)
 
                 # Zielscheiben-Puffer nur bei ruhiger, sichtbarer Scheibe (und außerhalb eines Zooms) aktualisieren
-                st_l, st_r = self.sm.state_left, self.sm.state_right
-                if frame_l is not None and (
-                    not st_l or not st_l.is_initialized
-                    or (st_l.target_present and not st_l.is_moving and not self.renderer.zoom_animation.get('left'))
-                ):
-                    self.last_frame_l = self._get_shifted_frame(frame_l, 'left')
-                if frame_r is not None and (
-                    not st_r or not st_r.is_initialized
-                    or (st_r.target_present and not st_r.is_moving and not self.renderer.zoom_animation.get('right'))
-                ):
-                    self.last_frame_r = self._get_shifted_frame(frame_r, 'right')
-            
+                for side, frm, st in (('left', frame_l, self.sm.state_left), ('right', frame_r, self.sm.state_right)):
+                    if frm is not None and (
+                        not st or not st.is_initialized
+                        or (st.target_present and not st.is_moving and not self.renderer.zoom_animation.get(side))
+                    ):
+                        shifted = self._get_shifted_frame(frm, side)
+                        if side == 'left':
+                            self.last_frame_l = shifted
+                        else:
+                            self.last_frame_r = shifted
+
             if time.time() - blink_timer > 0.5:
                 blink_state = not blink_state
                 blink_timer = time.time()
-            
+
             if first_frame:
                 if self.vollbild:
                     cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
                 else:
                     cv2.resizeWindow(self.window_name, 1280, 720)
                 first_frame = False
-    
-            # Die GUI rendert IMMER butterweich weiter!
-            #self.last_rendered_frame = self.renderer.update_gui(frame_l, frame_r, blink_state)
-            
-            # NACHHER:
-            if getattr(self, 'is_shared_relay_source', False):
-                disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
-                disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
-            elif getattr(self.renderer, 'single_view_active', False):
-                # Einzel-Ansicht (2 getrennte Kameras): immer auf der letzten ruhigen Scheibe einfrieren
-                disp_l = self.last_frame_l if self.last_frame_l is not None else frame_l
-                disp_r = self.last_frame_r if self.last_frame_r is not None else frame_r
-            else:
-                # Split-Ansicht (2 getrennte Kameras): volles Live-Bild inkl. Bewegung & Wand
-                disp_l = self._get_shifted_frame(frame_l, 'left')
-                disp_r = self._get_shifted_frame(frame_r, 'right')
 
-            # =========================================================================
-            # RELAIS-MODUS (2x gleiche Quelle) – Live-Vorschau im Split-View:
-            # - Standard (True): Bei Fahrt bleibt die aktive Seite eingefroren, die
-            #   wartende Gegenseite zeigt sofort live den Stream (ohne Freeze-Puffer zu überschreiben).
-            # - Ruhig (False, wie Einzel-Ansicht): Beide Seiten bleiben eingefroren, bis
-            #   die Relais-Weiche (phaseCorrelate) die neue Seite sicher erkannt hat.
-            #   -> Zum Aktivieren einfach die folgende Zeile einkommentieren:
-            # =========================================================================
+            # Relais-Modus (identische Quelle für L+R) – Split-View-Vorschau während einer Fahrt:
+            # - True  (Standard): Aktive Seite bleibt eingefroren, wartende Gegenseite zeigt live den Stream.
+            # - False          : Beide Seiten bleiben bis zur sicheren Weichen-Erkennung eingefroren (wie Einzel-Ansicht).
+            # (Bei zwei getrennten Kameras hat dieser Schalter keine Wirkung.)
             split_live_preview = True
-            # split_live_preview = False  # <--- Einkommentieren: Split-View schaltet erst nach sicherer Erkennung um
-
-            if (
-                split_live_preview
-                and getattr(self, 'is_shared_relay_source', False)
-                and self.sm.state_left
-                and self.sm.state_left.is_moving
-                and not getattr(self.renderer, 'single_view_active', False)
-            ):
-                if self.active_relay_side == 'right' and frame_l is not None:
-                    disp_l = frame_l
-                elif self.active_relay_side == 'left' and frame_r is not None:
-                    disp_r = frame_r
-
-            # Variante B: Während Zentrum-Feinjustierung / Referenz-Check (CALIB_FEEDBACK_DURATION)
-            # direkt das gespeicherte Referenzbild zeigen (ruhig & unabhängig von Scheibenfahrt/Shift).
             now_calib = time.time()
-            if (
-                self.calib_feedback_left
-                and (now_calib - self.calib_feedback_left['time'] < self.CALIB_FEEDBACK_DURATION)
-                and self.detector.ref_left is not None
-                and not self.renderer.zoom_animation.get('left')
-            ):
-                disp_l = self.detector.ref_left
-            if (
-                self.calib_feedback_right
-                and (now_calib - self.calib_feedback_right['time'] < self.CALIB_FEEDBACK_DURATION)
-                and self.detector.ref_right is not None
-                and not self.renderer.zoom_animation.get('right')
-            ):
-                disp_r = self.detector.ref_right
+            disp_l = self._resolve_display_frame('left', frame_l, now_calib, split_live_preview)
+            disp_r = self._resolve_display_frame('right', frame_r, now_calib, split_live_preview)
 
             self.last_rendered_frame = self.renderer.update_gui(disp_l, disp_r, blink_state)
             
