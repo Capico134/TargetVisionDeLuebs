@@ -967,28 +967,60 @@ class TargetVisionRenderer:
     
         
         # =========================================================================
-        # ---> Einzel-Modus (2 Kameras): Farbsynchron blinkendes L / R unten rechts <---
+        # ---> Seiten-Indikator (L / R) & 6s-Hinweis zur Zentrum-Feinjustierung <---
         # =========================================================================
-        if dual_cam and self.single_view_active:
-            show_indicator = (not blink_state) if show_left else blink_state
+        calib_dur = getattr(self.tracker, 'CALIB_FEEDBACK_DURATION', 6.0)
+        font_ind = cv2.FONT_HERSHEY_SIMPLEX
+
+        def _put_outlined_text(img, text, pos, scale, color, thick, r=2):
+            x, y = pos
+            for ox, oy in ((-r, 0), (r, 0), (0, -r), (0, r), (-r, -r), (r, -r), (-r, r), (r, r)):
+                cv2.putText(img, text, (x + ox, y + oy), font_ind, scale, (0, 0, 0), thick, cv2.LINE_AA)
+            cv2.putText(img, text, (x, y), font_ind, scale, color, thick, cv2.LINE_AA)
+
+        for side in ('left', 'right'):
+            if (side == 'left' and not show_left) or (side == 'right' and not show_right):
+                continue
+
+            fb = self.tracker.calib_feedback_left if side == 'left' else self.tracker.calib_feedback_right
+            calib_active = bool(fb and (current_time - fb['time'] < calib_dur))
+            in_single_dual = bool(dual_cam and self.single_view_active)
+
+            if not (in_single_dual or calib_active):
+                continue
+
+            # Rechte Kante & Leisten-Höhe der jeweiligen Seite bestimmen
+            if side == 'left':
+                side_right_x = getattr(self, 'pad_x', 0) + scaled_w_left
+                side_w = scaled_w_left
+                side_msg = self.msg_left
+                side_btn_res = 450 if dual_cam else 340
+            else:
+                side_right_x = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x)
+                side_w = int((orig_w - self.w_left_displayed) * self.scale_x)
+                side_msg = self.msg_right
+                side_btn_res = 450 if (dual_cam and not show_left) else 340
+
+            (mtw, _), _ = cv2.getTextSize(side_msg, font_ind, 0.5, 1)
+            side_bar_h = 65 if (mtw > (side_w - side_btn_res) and len(side_msg) > 15) else 40
+            ind_y = cv_h - side_bar_h - 12
+
+            side_char = "L" if side == 'left' else "R"
+            side_color = (255, 100, 0) if side == 'left' else (0, 0, 255)  # BGR: Blau (L) / Rot (R)
+            (iw, _), _ = cv2.getTextSize(side_char, font_ind, 1.4, 3)
+            ind_x = side_right_x - iw - 15
+
+            # 1. Während der 6s-Feinjustierung: Ruhig lesbarer Tasten-Hinweis links vor dem L / R
+            if calib_active:
+                hint_txt = "Feinjustieren: WASD" if side == 'left' else "Feinjustieren: Pfeiltasten"
+                (hw, _), _ = cv2.getTextSize(hint_txt, font_ind, 0.65, 2)
+                hint_x = ind_x - hw - 14
+                _put_outlined_text(combined_view, hint_txt, (hint_x, ind_y - 4), 0.65, side_color, 2, r=2)
+
+            # 2. Farbsynchron blinkendes L / R
+            show_indicator = (not blink_state) if side == 'left' else blink_state
             if show_indicator:
-                side_char = "L" if show_left else "R"
-                side_color = (255, 100, 0) if show_left else (0, 0, 255)  # BGR: Treffer-Blau (L) / Treffer-Rot (R)
-                outline_color = (0, 0, 0)  # Weiß (oder (0, 0, 0) für Schwarz)
-
-                font_ind = cv2.FONT_HERSHEY_SIMPLEX
-                scale_ind = 1.4
-                thick_ind = 3
-                (iw, ih), _ = cv2.getTextSize(side_char, font_ind, scale_ind, thick_ind)
-
-                ind_x = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x) - iw - 15
-                ind_y = cv_h - bar_h - 12
-
-                r = 2
-                for ox, oy in ((-r, 0), (r, 0), (0, -r), (0, r), (-r, -r), (r, -r), (-r, r), (r, r)):
-                    cv2.putText(combined_view, side_char, (ind_x + ox, ind_y + oy), font_ind, scale_ind, outline_color, thick_ind, cv2.LINE_AA)
-
-                cv2.putText(combined_view, side_char, (ind_x, ind_y), font_ind, scale_ind, side_color, thick_ind, cv2.LINE_AA)
+                _put_outlined_text(combined_view, side_char, (ind_x, ind_y), 1.4, side_color, 3, r=2)
         
         
         #=======================
