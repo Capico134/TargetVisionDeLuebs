@@ -253,6 +253,9 @@ aktive_scheibe = Luftgewehr_10m
 # Schaltet die 10.9 Zehntel-Ringwertung und die Nullpunkt-Zentrierung ein (yes) oder aus (no)
 ringwertung_aktiv = no
 ringwertung_nachkommastellen = 1
+kamera_kopplung = no
+kamera_kopplung_toleranz = 1.0
+kamera_kopplung_rotation = 0.0
                 
 [Kameras]
 # Aktiviert oder deaktiviert die jeweilige Kameraansicht
@@ -687,6 +690,11 @@ export_pfad = savegames/wmshot_export
             print("🔧 Führe Auto-Patch aus: Entferne obsoleten Parameter 'darstellung_ohne_weissabgleich'...")
             self.remove_ini_value('Anzeige', 'darstellung_ohne_weissabgleich')
             needs_reload = True
+            
+        if not config.has_option('Zielscheibe', 'kamera_kopplung_rotation'):
+            print("🔧 Führe Auto-Patch aus: Füge 'kamera_kopplung_rotation = 0.0' hinzu...")
+            self.update_ini_value('Zielscheibe', 'kamera_kopplung_rotation', '0.0')
+            needs_reload = True    
 
         #if not config.has_option('Kameras', 'kamera_backend'):
         #    print("🔧 Führe Auto-Patch aus: Füge 'kamera_backend = DSHOW' hinzu...")

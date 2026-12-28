@@ -469,21 +469,35 @@ class TargetTracker:
     def show_config_alert(self):
         healed_list = self.config.healed_parameters
         count = len(healed_list)
-        
-        display_list = "\n".join([f"• {p}" for p in healed_list[:10]])
+
+        def _format_healed(p):
+            p_str = str(p).strip()
+            if "=" in p_str:
+                return f"• {p_str}"
+            if p_str.startswith("[") and "]" in p_str:
+                sec, key = p_str[1:].split("]", 1)
+                sec, key = sec.strip(), key.strip()
+                if self.config.has_option(sec, key):
+                    return f"• [{sec}] {key} = {self.config.get(sec, key)}"
+            for sec in self.config.sections():
+                if self.config.has_option(sec, p_str):
+                    return f"• {p_str} = {self.config.get(sec, p_str)}"
+            return f"• {p_str}"
+
+        display_list = "\n".join([_format_healed(p) for p in healed_list[:10]])
         if count > 10:
             display_list += f"\n• ... und {count - 10} weitere."
-            
+
         titel = "Neue Einstellungen verfügbar"
         text = (
             f"Es wurden {count} neue oder fehlende Konfigurations-Parameter entdeckt "
-            "und vorübergehend mit sicheren Standardwerten ergänzt:\n\n"
+            "und vorübergehend mit folgenden sicheren Standardwerten ergänzt:\n\n"
             f"{display_list}\n\n"
             "Tipp: Öffne bei Gelegenheit das 'Labor & Einstellungen' "
             "und klicke dort auf 'Einstellungen speichern', um die neuen Werte "
             "dauerhaft in deine config.ini zu übernehmen."
         )
-        
+
         temp_root = tk.Tk()
         temp_root.withdraw()
         temp_root.attributes('-topmost', True)
