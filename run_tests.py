@@ -59,8 +59,8 @@ class SmartTestLogger:
 # ==========================================
 REMOTE_BASE_URL = "https://deluebs.com/tv_testcases/"
 
-# Fallback-Liste, falls auf dem Webserver kein Directory-Listing (.htaccess: Options +Indexes) aktiv ist
-FALLBACK_ZIPS = [
+# Verbindliche Liste aller Testcases für diesen Code-Stand (bei Änderungen _v2, _v3 usw. nutzen!)
+TESTCASE_ZIPS = [
     "MATCH000031_verbessert.zip",
     "MATCH000046_verbessert.zip",
     "MATCH000051_verbessert.zip",
@@ -69,36 +69,18 @@ FALLBACK_ZIPS = [
     "MATCH000069_verbessert.zip",
     "MATCH000092_verbessert.zip",
     "MATCH000163_ohneVersch.zip",
-    "MATCH000164_mitVersch.zip",
-    "MATCH000166_mehrfachversch.zip",
-    
+    "MATCH000164_mitVersch_v2.zip",
+    "MATCH000166_mehrfachversch_v2.zip",
 ]
 
 def ensure_testcases(test_dir):
     """
-    Prüft, ob die Testcase-ZIPs lokal in 'test_dir' liegen.
+    Prüft, ob alle in TESTCASE_ZIPS gelisteten Dateien lokal in 'test_dir' liegen.
     Fehlende ZIPs werden automatisch von deluebs.com nachgeladen.
     """
     os.makedirs(test_dir, exist_ok=True)
-    
-    # 1. Versuche, alle .zip-Dateien dynamisch vom Server-Index zu lesen
-    remote_zips = []
-    try:
-        req = urllib.request.Request(REMOTE_BASE_URL, headers={'User-Agent': 'TargetVision-TestRunner'})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            html = resp.read().decode('utf-8', errors='ignore')
-            # Findet alle href="...zip" Links auf der Index-Seite
-            found = re.findall(r'href=["\']([^"\']+\.zip)["\']', html, re.IGNORECASE)
-            remote_zips = sorted(list(set(os.path.basename(f) for f in found)))
-    except Exception:
-        pass
 
-    # 2. Wenn Directory-Listing aus ist (403 Forbidden), nutze die Fallback-Liste
-    if not remote_zips:
-        remote_zips = FALLBACK_ZIPS
-
-    # 3. Nur die Dateien herunterladen, die lokal noch NICHT existieren!
-    for zname in remote_zips:
+    for zname in TESTCASE_ZIPS:
         local_path = os.path.join(test_dir, zname)
         if not os.path.exists(local_path):
             url = REMOTE_BASE_URL + zname
@@ -128,7 +110,8 @@ def run_all_tests():
     # ---> NEU ELA: Stoppuhr für reine OpenCV/Engine-Zeit starten! <---
     start_time_engine = time.time()
 
-    zip_files = sorted([f for f in os.listdir(test_dir) if f.endswith('.zip')])
+    #zip_files = sorted([f for f in os.listdir(test_dir) if f.endswith('.zip')])
+    zip_files = list(TESTCASE_ZIPS)
     if not zip_files:
         print(f"⚠️ Keine ZIP-Dateien im Ordner '{test_dir}' gefunden.")
         sys.exit(1)
