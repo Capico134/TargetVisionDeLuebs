@@ -599,17 +599,60 @@ class HighscoreViewer:
 
         filter_frame = tk.Frame(self.root, bg='#2c3e50')
         filter_frame.pack(fill="x", padx=20, pady=(0, 20))
-        
+
         self.filters = {}
+        feld_breiten = {
+            "ID": 5,
+            "Datum": 14,
+            "Spieler": 18,
+            "Kameras": 12,
+            "Schüsse": 8,
+            "Ringe": 8,
+        }
+
+        filter_tooltips = {
+            "ID": "Match-ID filtern:\n• Zahl: 100\n• Vergleich: >50, >=80, <=100",
+            "Datum": "Datum oder Zeitraum filtern:\n• Text: 28.12.26 oder 12.26\n• Zeitraum: 01.12.26 - 31.12.26",
+            "Spieler": "Nach Spielername oder Kommentar suchen\n(Groß-/Kleinschreibung egal, z. B. Andreas)",
+            "Kameras": "Nach Kamera-Setup filtern (z. B. L+R, Links)",
+            "Schüsse": "Schussanzahl filtern:\n• Vergleich: >=30, >10, =20\n• Bei 2 Spielern: prüft ob mind. eine Seite passt",
+            "Ringe": (
+                "Ringe & Duelle filtern:\n"
+                "• Vergleich: >=250, >180.5, <=100\n"
+                "• Seiten-Duell: L>R, R>L, L>=R, L=R\n"
+                "• Namens-Duell: And>Gün oder And*>Gün*\n"
+                "  (egal wer links oder rechts geschossen hat!)"
+            ),
+        }
+
         for col in self.columns:
-            feld_breite = 5 if col == "ID" else 15 
-            entry = tk.Entry(filter_frame, font=('Arial', 16), width=feld_breite)
-            entry.pack(side="left", padx=2)
+            block = tk.Frame(filter_frame, bg='#2c3e50')
+            block.pack(side="left", padx=(0, 8), anchor="s")
+
+            lbl = tk.Label(block, text=col, bg='#2c3e50', fg='#bdc3c7', font=('Arial', 11, 'bold'))
+            lbl.pack(side="top", anchor="w", pady=(0, 2))
+
+            entry = tk.Entry(block, font=('Arial', 15), width=feld_breiten.get(col, 14))
+            entry.pack(side="bottom")
+
             self.filters[col] = entry
             entry.bind("<Return>", lambda event: self.apply_filters())
 
-        filter_button = tk.Button(filter_frame, text="Filter anwenden", command=self.apply_filters, font=('Arial', 14))
-        filter_button.pack(side="right", padx=(10, 0))
+            if col in filter_tooltips:
+                self._bind_filter_tooltip(lbl, filter_tooltips[col])
+                self._bind_filter_tooltip(entry, filter_tooltips[col])
+
+        filter_button = tk.Button(
+            filter_frame, text="Filter anwenden", command=self.apply_filters,
+            font=('Arial', 14, 'bold'), bg='#3498db', fg='white', relief="flat", padx=12, pady=2
+        )
+        filter_button.pack(side="right", padx=(10, 0), anchor="s")
+
+        self.lbl_entry_count = tk.Label(
+            filter_frame, text="Einträge: 0 / 0",
+            bg='#2c3e50', fg='#bdc3c7', font=('Arial', 12, 'bold')
+        )
+        self.lbl_entry_count.pack(side="right", padx=(10, 0), anchor="s", pady=(0, 5))
 
         self.tree.bind("<Button-3>", self.show_context_menu)
         self.tree.bind("<Delete>", lambda event: self.delete_selected_entries())
@@ -710,6 +753,13 @@ class HighscoreViewer:
             
         self.tree.heading(col, command=lambda: self.sort_column(col, not reverse))
 
+    def _update_entry_count(self):
+        """Zeigt 'sichtbar / gesamt' (echte Anzahl gespeicherter Matches, ohne ID-Lücken)."""
+        if hasattr(self, 'lbl_entry_count'):
+            shown = len(self.tree.get_children())
+            total = len(self.data)
+            self.lbl_entry_count.config(text=f"Einträge: {shown} / {total}")
+
     def update_treeview(self, data):
         for row in self.tree.get_children():
             self.tree.delete(row)
@@ -738,30 +788,181 @@ class HighscoreViewer:
                 ringe_str = f"{ringe:.1f}" if ringe > 0.0 else "-"
             
             self.tree.insert("", "end", values=(match_id, datum, spieler, kameras, schuesse_str, ringe_str))
+        self._update_entry_count()
             
+    def _bind_filter_tooltip(self, widget, text):
+        """Zeigt beim Hovern über Filter-Labels/-Feldern die erlaubte Syntax als Tooltip."""
+        tip_win = [None]
+        job_id = [None]
+
+        def show():
+            if tip_win[0]:
+                return
+            tw = tk.Toplevel(self.root)
+            tw.wm_overrideredirect(True)
+            tw.attributes('-topmost', True)
+            x = widget.winfo_rootx()
+            y = widget.winfo_rooty() - 10
+            lbl = tk.Label(
+                tw, text=text, justify="left",
+                background="#34495e", foreground="#f1c40f",
+                relief="solid", borderwidth=1, font=("Arial", 10), padx=8, pady=5
+            )
+            lbl.pack()
+            tw.update_idletasks()
+            tw.wm_geometry(f"+{x}+{max(0, y - tw.winfo_reqheight())}")
+            tip_win[0] = tw
+
+        def on_enter(event):
+            job_id[0] = self.root.after(350, show)
+
+        def on_leave(event=None):
+            if job_id[0]:
+                self.root.after_cancel(job_id[0])
+                job_id[0] = None
+            if tip_win[0]:
+                tip_win[0].destroy()
+                tip_win[0] = None
+
+        widget.bind("<Enter>", on_enter)
+        widget.bind("<Leave>", on_leave)
+        widget.bind("<Button-1>", on_leave)
+
+    @staticmethod
+    def _compare_values(a, op, b):
+        if op == ">=": return a >= b
+        if op == "<=": return a <= b
+        if op == ">":  return a > b
+        if op == "<":  return a < b
+        if op in ("=", "=="): return abs(a - b) < 1e-6
+        return False
+
+    @staticmethod
+    def _name_matches(pattern_str, actual_name):
+        """Prüft Teilstring oder Wildcard (*) case-insensitive."""
+        p = pattern_str.strip()
+        if not p:
+            return False
+        regex = re.escape(p).replace(r"\*", ".*")
+        return re.search(regex, actual_name.strip(), re.IGNORECASE) is not None
+
+    def _match_numeric_or_duel(self, col, query, cell_value, spieler_cell):
+        """Wertet Vergleiche (>=, >, <=, <, =), L>R sowie Namens-Duelle (And>Gün) aus."""
+        q = query.strip()
+
+        # 1. Zahlen aus der Zelle ziehen (z. B. "250.5 / 248.0" -> [250.5, 248.0])
+        nums = []
+        for part in str(cell_value).split("/"):
+            p = part.strip().replace(",", ".")
+            if p and p != "-":
+                try:
+                    nums.append(float(p))
+                except ValueError:
+                    pass
+
+        # 2. Reiner Zahlenvergleich: z. B. ">=250", "> 100.5", "=30"
+        m_num = re.match(r"^(>=|<=|==|>|<|=)\s*(-?\d+(?:[.,]\d+)?)$", q)
+        if m_num:
+            if not nums:
+                return False
+            op = m_num.group(1)
+            target = float(m_num.group(2).replace(",", "."))
+            return any(self._compare_values(n, op, target) for n in nums)
+
+        # 3. Duell-Vergleich (nur bei Ringe / Schüsse mit 2 Seiten): "L>R" oder "And*>Gün*"
+        m_duel = re.match(r"^(.+?)\s*(>=|<=|==|>|<|=)\s*(.+)$", q)
+        if m_duel and col in ("Ringe", "Schüsse"):
+            if len(nums) != 2:
+                return False
+            left_term, op, right_term = m_duel.group(1).strip(), m_duel.group(2), m_duel.group(3).strip()
+            r_left, r_right = nums[0], nums[1]
+
+            # 3a. Seiten-Duell (L > R, R >= L, ...)
+            if left_term.upper() == "L" and right_term.upper() == "R":
+                return self._compare_values(r_left, op, r_right)
+            if left_term.upper() == "R" and right_term.upper() == "L":
+                return self._compare_values(r_right, op, r_left)
+
+            # 3b. Namens-Duell (And>Gün oder And*>Gün* – egal wer links/rechts stand)
+            clean_spieler = str(spieler_cell).split(" : ")[0]
+            names = [n.strip() for n in clean_spieler.split("/")]
+            if len(names) != 2:
+                return False
+            p_left, p_right = names[0], names[1]
+
+            if self._name_matches(left_term, p_left) and self._name_matches(right_term, p_right):
+                return self._compare_values(r_left, op, r_right)
+            if self._name_matches(left_term, p_right) and self._name_matches(right_term, p_left):
+                return self._compare_values(r_right, op, r_left)
+            return False
+
+        # 4. Fallback: normale Text-/Regex-Suche
+        try:
+            return re.search(q, str(cell_value), re.IGNORECASE) is not None
+        except re.error:
+            return q.lower() in str(cell_value).lower()
+
     def apply_filters(self):
         self.update_treeview(self.data)
         filtered_items = []
-        
+
+        # Datums-Zeitraum einmalig vorab parsen (wie in HighscoreDeLuebs_SD)
+        date_val = self.filters["Datum"].get().strip()
+        date_range = None
+        date_error = False
+        if "-" in date_val:
+            try:
+                start_s, end_s = map(str.strip, date_val.split("-", 1))
+                date_range = (
+                    dt.datetime.strptime(start_s, "%d.%m.%y"),
+                    dt.datetime.strptime(end_s, "%d.%m.%y") + dt.timedelta(days=1)
+                )
+            except ValueError:
+                date_error = True
+
+        spieler_idx = self.columns.index("Spieler")
+
         for row_id in self.tree.get_children():
             values = self.tree.item(row_id, "values")
-            match = True
-    
+            match = not date_error
+
             for i, col in enumerate(self.columns):
-                val = self.filters[col].get().strip()
-                if not val: continue
-                
-                cell_value = str(values[i])
-                pattern = re.compile(val, re.IGNORECASE)
-                if not pattern.search(cell_value): 
-                    match = False
+                if not match:
                     break
-    
-            if match: filtered_items.append(row_id)
-    
+                val = self.filters[col].get().strip()
+                if not val:
+                    continue
+
+                cell_value = str(values[i])
+                if col == "Datum" and date_range:
+                    try:
+                        cell_dt = dt.datetime.strptime(cell_value, "%d.%m.%y %H:%M:%S")
+                        if not (date_range[0] <= cell_dt < date_range[1]):
+                            match = False
+                    except ValueError:
+                        match = False
+                elif col in ("ID", "Schüsse", "Ringe"):
+                    if not self._match_numeric_or_duel(col, val, cell_value, values[spieler_idx]):
+                        match = False
+                else:
+                    try:
+                        if not re.search(val, cell_value, re.IGNORECASE):
+                            match = False
+                    except re.error:
+                        if val.lower() not in cell_value.lower():
+                            match = False
+
+            if match:
+                filtered_items.append(row_id)
+
         for row_id in self.tree.get_children():
             if row_id not in filtered_items:
                 self.tree.delete(row_id)
+        for row_id in self.tree.get_children():
+            if row_id not in filtered_items:
+                self.tree.delete(row_id)
+
+        self._update_entry_count()        
 
     def show_context_menu(self, event):
         item = self.tree.identify_row(event.y)
