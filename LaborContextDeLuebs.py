@@ -1073,8 +1073,12 @@ class LaborContext:
             messagebox.showwarning("Fehler", "Es ist keine Konfiguration geladen!")
             return
 
+        config_dir = os.path.join(os.getcwd(), "savegames", "configs")
+        os.makedirs(config_dir, exist_ok=True)
+
         save_path = filedialog.asksaveasfilename(
             title="Config-Datei sichern unter (.ini)",
+            initialdir=config_dir,
             initialfile="config_sicherung.ini",
             defaultextension=".ini",
             filetypes=[("INI-Dateien", "*.ini"), ("Alle Dateien", "*.*")]
@@ -1111,28 +1115,34 @@ class LaborContext:
         except Exception as e:
             messagebox.showerror("Fehler", f"Konnte Config-Datei nicht speichern:\n{e}")
 
-    def load_config_ini(self, app):
+    def load_config_ini(self, app, filepath=None):
         """Lädt Parameter aus einer .ini-Datei mit Checkbox-Auswahl ins Labor (ohne lokale config.ini zu überschreiben)."""
         if not getattr(app, 'package_data', None) or not app.package_data.get('config'):
             messagebox.showwarning("Fehler", "Es ist keine Basis-Konfiguration geladen!")
             return
 
-        filepath = filedialog.askopenfilename(
-            title="Config-Datei laden (.ini)",
-            filetypes=[("INI-Dateien", "*.ini"), ("Alle Dateien", "*.*")]
-        )
         if not filepath:
+            config_dir = os.path.abspath(self.dm.CONFIGS_FOLDER)
+            initial_dir = config_dir if os.path.isdir(config_dir) else os.getcwd()
+            filepath = filedialog.askopenfilename(
+                title="Config-Datei laden (.ini)",
+                initialdir=initial_dir,
+                filetypes=[("INI-Dateien", "*.ini"), ("Alle Dateien", "*.*")]
+            )
+            if not filepath:
+                return
+        elif not os.path.exists(filepath):
+            messagebox.showerror("Fehler", f"Datei wurde nicht gefunden:\n{filepath}")
             return
 
-        #loaded_cfg = configparser.ConfigParser()
         try:
-          loaded_cfg = self.dm.read_config_readonly(filepath, apply_legacy=True)
-          if not loaded_cfg.sections():
-              messagebox.showerror("Fehler", "Die Datei enthält keine gültigen INI-Sektionen.")
-              return
+            loaded_cfg = self.dm.read_config_readonly(filepath, apply_legacy=True)
+            if not loaded_cfg.sections():
+                messagebox.showerror("Fehler", "Die Datei enthält keine gültigen INI-Sektionen.")
+                return
         except Exception as e:
-          messagebox.showerror("Fehler", f"Konnte INI-Datei nicht lesen:\n{e}")
-          return
+            messagebox.showerror("Fehler", f"Konnte INI-Datei nicht lesen:\n{e}")
+            return
 
         config_ram = app.package_data['config']
         diffs = self._diff_configs(loaded_cfg, config_ram)

@@ -1,3 +1,4 @@
+import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 from HandbuchDeLuebs import PARAMETER_LEXIKON
@@ -280,10 +281,57 @@ class LaborUIBuilder:
         btn_cfg_menu.pack(side=tk.LEFT, fill=tk.Y)
         ToolTip(btn_cfg_menu, "Config-Dateien (.ini) laden oder den aktuellen Stand als .ini sichern.")
 
+        #cfg_menu = tk.Menu(btn_cfg_menu, tearoff=0, font=("Arial", 10))
+        #btn_cfg_menu.config(menu=cfg_menu)
+        #cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
+        #cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
         cfg_menu = tk.Menu(btn_cfg_menu, tearoff=0, font=("Arial", 10))
         btn_cfg_menu.config(menu=cfg_menu)
         cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
         cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
+
+        def populate_cfg_menu():
+            # Alles ab Index 2 (hinter Laden / Sichern) frisch aufbauen
+            last_idx = cfg_menu.index(tk.END)
+            if last_idx is not None and last_idx >= 2:
+                cfg_menu.delete(2, tk.END)
+
+            cfg_menu.add_separator()
+            cfg_menu.add_command(label="Gespeicherte config.ini-Dateien", state=tk.DISABLED)
+
+            cfg_dir = self.app.dm.CONFIGS_FOLDER
+            ini_files = []
+            if os.path.isdir(cfg_dir):
+                try:
+                    with os.scandir(cfg_dir) as it:
+                        ini_files = [
+                            entry.name for entry in it
+                            if entry.is_file() and entry.name.lower().endswith(".ini")
+                        ]
+                    ini_files.sort(key=str.lower)
+                except OSError:
+                    ini_files = []
+
+            if not ini_files:
+                cfg_menu.add_command(label="   (noch keine Dateien vorhanden)", state=tk.DISABLED)
+                return
+
+            max_items = 25
+            for fname in ini_files[:max_items]:
+                full_path = os.path.abspath(os.path.join(cfg_dir, fname))
+                display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
+                cfg_menu.add_command(
+                    label=f"   {display_name}",
+                    command=lambda p=full_path: self.app.load_config_ini(p)
+                )
+
+            if len(ini_files) > max_items:
+                cfg_menu.add_command(
+                    label=f"   … und {len(ini_files) - max_items} weitere (über 'Laden...' öffnen)",
+                    state=tk.DISABLED
+                )
+
+        cfg_menu.config(postcommand=populate_cfg_menu)
         #ENDE EINSTELLUNGEN SPEICHER!!!!!!!!!!!!!!!!!!!!!
         
         btn_erweiterte_einstellungen = tk.Button(top_frame, text="Erweiterte Einstellungen", 

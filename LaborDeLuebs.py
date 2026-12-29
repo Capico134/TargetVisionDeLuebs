@@ -1053,8 +1053,8 @@ class LaborApp:
         # ---> DELEGIERT AN DEN CONTEXT <---
         self.labor_context.apply_to_live(self)
         
-    def load_config_ini(self):
-        self.labor_context.load_config_ini(self)
+    def load_config_ini(self, filepath=None):
+        self.labor_context.load_config_ini(self, filepath=filepath)
 
     def save_config_ini_as(self):
         self.labor_context.save_config_ini_as(self)    

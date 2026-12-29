@@ -19,6 +19,7 @@ class DateiManager:
         self.LOG_FILE = 'treffer_log.txt'
         self.ZIP_FOLDER = 'debug_pakete'
         self.REC_FOLDER = os.path.join('savegames', 'rec') # <--- NEU: Ordner für Aufnahmen
+        self.CONFIGS_FOLDER = os.path.join('savegames', 'configs')
         
         # ---> NEU: Unser RAM-Log-Puffer statt permanenter Festplatten-I/O <---
         self.log_buffer = []
