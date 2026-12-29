@@ -909,7 +909,7 @@ class TargetDetector:
         cx_hit, cy_hit = float(max_loc[0] + tcx), float(max_loc[1] + tcy)
         min_conf = 0.08 if px_avg >= 10.0 else 0.12
         if max_val < min_conf:
-            self.log("SYSTEM", f"ℹ️ Ring-Korrelation zu schwach ({max_val*100:.1f}% < {min_conf*100:.1f}% bei X:{cx_hit:.0f} Y:{cy_hit:.0f}) -> Fallback.")
+            self.log(side, f"ℹ️ Ring-Korrelation zu schwach ({max_val*100:.1f}% < {min_conf*100:.1f}% bei X:{cx_hit:.0f} Y:{cy_hit:.0f}) -> Fallback.")
             return None
 
         return cx_hit, cy_hit, float(max_val)
@@ -961,7 +961,7 @@ class TargetDetector:
 
                 if max_val > 100:
                     cx, cy = max_loc
-                    self.log("SYSTEM", f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+                    self.log(side, f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
                     punkt_gefunden = True
 
             # Stufe 2 (50m oder 10m ohne weißen Punkt): Blinde Ring-Korrelation
@@ -969,13 +969,15 @@ class TargetDetector:
                 ring_hit = self._find_center_by_rings(gray_frame, side, targets[aktive_scheibe_id])
                 if ring_hit is not None:
                     cx, cy, conf = ring_hit
-                    self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
+                    #self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
+                    self.log(side, f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
                     punkt_gefunden = True
 
             # Stufe 3 (Notanker): Erdnuss-Mitte
             if not punkt_gefunden:
                 cx, cy = int(x + (w / 2)), int(y + (h / 2))
-                self.log("SYSTEM", "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
+                #self.log("SYSTEM", "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
+                self.log(side, "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
 
         # 3. Das Feedback-Objekt für den Renderer (GUI) zusammenbauen
         seite_str = "links" if side == 'left' else "rechts"
@@ -1038,7 +1040,9 @@ class TargetDetector:
             feedback = self.ninja_kalibrierungs_check(frame, side)
             if feedback:
                 self.sm.set_nullpunkt(side, feedback['cx'], feedback['cy']) 
-                self.log("SYSTEM", f"🎯 Nullpunkt {side.upper()} gesetzt auf X:{int(feedback['cx'])} Y:{int(feedback['cy'])}", True)
+                #self.log("SYSTEM", f"🎯 Nullpunkt {side.upper()} gesetzt auf X:{int(feedback['cx'])} Y:{int(feedback['cy'])}", True)
+                self.log(side, f"🎯 Nullpunkt {side.upper()} gesetzt auf X:{int(feedback['cx'])} Y:{int(feedback['cy'])}", True)
+                
         # ---> NEU: Daten an den Aufrufer (die GUI) weitergeben <---
         return feedback
 

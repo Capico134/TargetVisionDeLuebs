@@ -17,15 +17,30 @@ Als Erstes müssen die Kameras das richtige Bild liefern:
 - Kamera-Quelle: Unter "Kameras" trägst du bei "cam_left_index" (bzw. "cam_right_index") deine Quelle ein. Unterstützt werden USB-Kameras (0, 1, 2...), lokale MP4-Testvideos, Netzwerk-Streams (RTSP & HTTP-MJPEG) sowie fremde Kamera-Programme via "WIN32:Fenstername" (auch verdeckt im Hintergrund!) oder "WINDOW:Fenstername" (sichtbar auf dem Monitor).
 - Optionale Quellen-Zusätze: Direkt am Ende der Quelle lassen sich in beliebiger Reihenfolge Zusatz-Filter anhängen – etwa "@1440,1080" (Seitenverhältnis entzerren), "|84,46,16,16" (Fensterrahmen/Balken wegschneiden) und bei WINDOW/WIN32 zusätzlich ">1920,50" (Fenster beim Start automatisch auf einen Zweitmonitor/HDMI-Dummy verschieben). Ein Neustart ist danach erforderlich.
 - Bildausschnitt (Crop): Unter "Crop_Links" bzw. "Crop_Rechts" schneidest du das Bild so zu, dass nur die Zielscheibe und die leere Wand dahinter zu sehen sind. Kabel, Tische oder Personen im Bild verwirren die Erkennung.
+- Hintergrundfarbe: Unter "Hintergrund_Links" bzw. "Hintergrund_Rechts" kannst du den RGB-Farbton der leeren Wand hinter deiner Zielscheibe eintragen. So erkennt das System zuverlässig, wann keine Scheibe davorhängt (Pausen-Erkennung) und trennt bei aktivem 'farb_bonus_aktiv' echte Löcher noch sauberer von Schatten oder Papierrändern.
 
 3. Starre Scheibe vs. Laufende Scheibe
 Damit das System weiß, WANN es auswerten soll, gibt es unter "Erkennung" den wichtigen Parameter "ausloeser_durch_erschuetterung":
 - Häkchen aus (no): Für starre Ziele, Webcams oder Lasertraining. Das System scannt dauerhaft.
 - Häkchen an (yes): Für Seilzuganlagen / Laufende Scheiben. Das System ruht, bis sich die Scheibe bewegt, und wertet erst aus, wenn sie wieder absolut stillsteht. Das spart massiv PC-Leistung!
 
-4. Wie das System funktioniert (Referenzbild & Nullpunkt)
-Wenn die Kamera ruhig steht und die leere Wand (Hintergrund) von der Zielscheibe verdeckt ist, erstellt das System automatisch ein "Referenzbild".
-Bei aktiver Ringwertung sucht es dabei selbstständig das exakte Zentrum der Scheibe ("Nullpunkt") – bei 10m-Scheiben über den weißen Punkt im schwarzen Spiegel, bei 50m- oder hellen Scheiben automatisch per Ring-Korrelation. Ab diesem Moment vergleicht die Engine jedes neue Bild mit der Referenz, um frische Einschusslöcher zu isolieren.
+4. Das Referenzbild & der Reset-Button (Wichtigster Schritt!)
+Die gesamte Treffererkennung basiert auf einem einfachen Prinzip: Das System vergleicht jedes neue Bild mit einem gespeicherten "Referenzbild" der unbeschossenen Zielscheibe. Stimmt das Referenzbild nicht, kann die Erkennung nicht sauber arbeiten!
+
+- Wann wird automatisch eine Referenz gesetzt?
+  Sobald die Kamera ein ruhiges, kontrastreiches Bild sieht und die konfigurierte Hintergrundwand verdeckt ist, setzt TargetVision automatisch das erste passende Bild als Referenz.
+  ⚠️ Typische Falle bei der Ersteinrichtung: Ist die Hintergrundfarbe ([Hintergrund_Links/Rechts]) noch nicht auf deine Wand eingestellt, nimmt das System beim Start einfach das allererste Kamerabild als Referenz – selbst wenn gerade noch keine Scheibe davorhängt oder du noch vor der Kamera hantierst.
+
+- Der "Reset"-Button (unten rechts je Kamera):
+  Nutze diesen Button immer dann, wenn eine frische Scheibe hängt oder das Referenzbild nicht passt! Ein Klick auf "Reset" löscht alte Treffer, speichert das aktuelle Kamerabild sofort als neues Referenzbild und blendet es für 6 Sekunden inkl. grüner Orientierungskreise ein. So siehst du sofort, ob die Referenz sauber sitzt.
+
+- Automatische Nullpunkt-Suche:
+  Bei aktiver Ringwertung sucht das System beim Setzen der Referenz selbstständig das Zentrum ("Nullpunkt") – bei 10m-Scheiben über den weißen Punkt im schwarzen Spiegel, bei 50m- oder hellen Scheiben per Ring-Korrelation.
+
+- Der ideale Weg zur Ersteinrichtung:
+  1) Frische Scheibe aufhängen und auf "Reset" klicken (Referenzbild prüfen).
+  2) Ein bis zwei Probeschüsse abgeben.
+  3) Oben rechts "Labor & Einstellungen" öffnen – dein aktuelles Referenzbild und die Schüsse werden automatisch ins Labor übergeben. Dort kannst du in Ruhe Scheibe, Kalibrierung und Erkennungs-Regler feinjustieren.
 
 5. Treffergröße einstellen (Das Augenmaß für Einsteiger)
 Wenn die Zehntel-Ringwertung ausgeschaltet ist, markiert das System Treffer einfach mit einem farbigen Kreis. Damit dieser exakt so groß ist wie das echte Loch, reicht einfaches Augenmaß:
@@ -50,6 +65,10 @@ Für ein grobes Neusetzen per Mausklick nutze weiterhin den Button "Zentrum". In
 
 7. Schüsse werden nicht richtig erkannt?
 Öffne im Live-System "Labor & Einstellungen". Die Kamera pausiert und du kannst in der rechten Seitenleiste live mit den Reglern testen (z. B. "hit_tolerance" verringern, um empfindlicher zu werden). Mit "✅ Einstellungen speichern" übernimmt das Live-System die neuen Werte sofort.
+
+💡 Weitere praktische Buttons im Live-System (unten rechts je Kamera):
+- "Edit": Korrigiert im Notfall einen fehlenden oder falsch erkannten Treffer manuell.
+- "Einzel" / "Split" (bei 2 Kameras): Schaltet zwischen der Doppelansicht und der Großansicht der gerade aktiven Kamera um (unten rechts zeigt ein blinkendes blaues 'L' bzw. rotes 'R', welche Seite aktiv ist).
 """
 
 # Dieses Dictionary wird vom Labor (LaborUIDeLuebs.py) direkt für alle Tooltips importiert.
@@ -189,6 +208,7 @@ Hier liegen alle deine gespeicherten Erfolge:
 - highscore.json: Die "Bestenliste". Sie speichert nur die reinen Text-Daten (Namen, Ringe, Datum), damit die Highscore-Tabelle blitzschnell laden kann.
 - logs/ (Die Match-Archive): Für jedes gespeicherte Match wird hier ein ZIP (z. B. MATCH000042.zip) abgelegt. Dieses ZIP enthält die Zeitlinie aller Schüsse (match.json), einen Snapshot der Einstellungen und alle Kamerabilder. Das ist die Datei, die du später im Labor analysieren kannst.
 - rec/ (Video-Aufnahmen): Hier landen deine mit dem Rec-Button aufgezeichneten MP4-Videos (benannt nach Datum und Uhrzeit). Der Video-Zeitraffer im Labor findet das passende Video zu einem geladenen Match hier automatisch.
+- configs/ (Gespeicherte Konfigurationen): Hier landen alle eigenständigen .ini-Sicherungen, die du im Labor über das Dropdown-Menü neben "✅ Einstellungen speichern" ablegst (z. B. für verschiedene Scheiben, Montageschlitten oder Kamera-Setups). Alle Dateien dort erscheinen automatisch in der Schnellliste des Dropdown-Menüs (neueste oben).
 
 📂 labor_export/ (Die Transit-Zone)
 Der Maschinenraum für das "Live-Tuning". Wenn du aus dem Live-System ins Labor wechselst, packt das System alle Live-Bilder in eine "Live_Tuning_Bridge.zip" und legt sie hier ab.
@@ -241,6 +261,12 @@ Bei aktiver Kamera-Kopplung bietet das Labor zwei starke Werkzeuge:
 • Diagnose ("⚙️ Werkzeuge → 📊 Abweichungen vergleichen"): Wertet alle beidseitig erkannten Trefferpaare aus und berechnet die exakte relative Verdrehung (°), den Nullpunkt-Versatz (mm) sowie den Restfehler. Den gemeldeten Winkel kannst du direkt als 'kamera_kopplung_rotation' in die config.ini übernehmen.
 • Gekoppelte Kalibrierung ("⚙️ Werkzeuge → 📏 Kalibrierungs-Assistent"): Nutzt die gemittelten 2D-Koordinaten aller Trefferpaare statt manuellem 20-Punkte-Klicken.
   Legende im Bild: 🟡 Gelb = Ist-Treffer (diese Kamera) | 🔴 Rot = Soll-Ziel (L/R-Mittelwert).
+
+--- 💾 CONFIG-DATEIEN VERWALTEN (SPLIT-MENÜ) ---
+Über den kleinen Pfeil direkt rechts neben "✅ Einstellungen speichern" kannst du komplette Konfigurationen als eigenständige .ini-Dateien verwalten – ideal für verschiedene Scheiben, Schlitten oder Kamera-Setups:
+• Config-Datei sichern unter (.ini): Speichert den aktuellen Labor-Stand direkt im Ordner 'savegames/configs/' inklusive Zeitstempel, App-Version und Quellen-Info im Kommentar-Header.
+• Schnellliste & Direktladen: Alle gespeicherten .ini-Dateien aus 'savegames/configs/' erscheinen automatisch im Dropdown-Menü (nach Änderungsdatum sortiert, neueste oben). Ein Klick öffnet einen Checkbox-Vergleich gegen deinen aktuellen Labor-Stand – nichts wird blind überschrieben! Erst ein späterer Klick auf "✅ Einstellungen speichern" übernimmt die Werte in deine aktive config.ini.
+• Datei löschen: Ganz unten im Dropdown-Menü kannst du nicht mehr benötigte .ini-Sicherungen nach einer Sicherheitsabfrage direkt wieder entfernen.
 
 --- 🎬 MATCH-VIDEO FÜR WHATSAPP (ZEITRAFFER) ---
 Du möchtest ein komplettes Match als kompaktes Video verschicken, bei dem die Pausen im Zeitraffer laufen und jeder Treffer in Echtzeit zu sehen ist?

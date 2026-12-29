@@ -929,7 +929,7 @@ class TargetVisionRenderer:
             self.btn_record_coords, x_cursor, y_cursor = draw_button(combined_view, "Record (R:Raw)", x_cursor, y_cursor, (50, 50, 50))
             
         self.btn_hilfe_coords, x_cursor, y_cursor = draw_button(combined_view, "Handbuch", x_cursor, y_cursor, (30, 140, 255))
-        self.btn_zip_coords, x_cursor, y_cursor = draw_button(combined_view, "Bug ZIP", x_cursor, y_cursor, (40, 120, 40))
+        #self.btn_zip_coords, x_cursor, y_cursor = draw_button(combined_view, "Bug ZIP", x_cursor, y_cursor, (40, 120, 40))
         self.btn_highscore_coords, x_cursor, y_cursor = draw_button(combined_view, "Highscore", x_cursor, y_cursor, (50, 150, 200))
         self.btn_save_coords, x_cursor, y_cursor = draw_button(combined_view, "Match Speichern", x_cursor, y_cursor, (180, 70, 70))
         self.btn_labor_coords, x_cursor, y_cursor = draw_button(combined_view, "Labor & Einstellungen", x_cursor, y_cursor, (150, 50, 150))

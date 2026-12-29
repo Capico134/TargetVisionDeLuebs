@@ -293,9 +293,10 @@ class TargetTracker:
             return
 
         if not st_l.is_initialized:
+            # Phase A (Links):
             self._activate_reference(
                 'left', clean_l,
-                "✅ NEUE REFERENZ AKTIV (LINKS): Bild gespeichert & Auswertung scharf!",
+                "✅ Referenz aktiv (LINKS) - falsche Scheibe? 'Reset' klicken!",
                 is_relay=True
             )
             return
@@ -308,9 +309,10 @@ class TargetTracker:
                 shot_found, frame_valid = self.detector.check_background_and_evaluate(clean_l, st_l)
                 self._handle_eval_result('left', clean_l, shot_found, frame_valid, update_freeze=False, flush=False)
             else:
+                # Phase B (Rechts):
                 self._activate_reference(
                     'right', clean_r,
-                    f"✅ NEUE REFERENZ AKTIV (RECHTS): Relais erkannt (Ref-L {conf_l*100:.1f}%) – Auswertung scharf!",
+                    f"✅ Referenz aktiv (RECHTS, Ref-L {conf_l*100:.1f}%) - falsche Scheibe? 'Reset' klicken!",
                     is_relay=True
                 )
             return
@@ -692,7 +694,7 @@ class TargetTracker:
             clean_ref = self._get_stacked_frame(state.side, frame)
             self._activate_reference(
                 state.side, clean_ref,
-                f"✅ NEUE REFERENZ AKTIV ({state.side.upper()}): Gespeichert & Auswertung scharf!"
+                "✅ Referenz aktiv - falsche Scheibe? 'Reset' klicken!"
             )
             self.log(state.side, "-" * 60)
             return
@@ -975,7 +977,7 @@ class TargetTracker:
         if active_side and getattr(self.renderer, 'single_view_active', False) and self.nutze_kamera_links and self.nutze_kamera_rechts:
             visible_side = self.renderer._get_single_view_side()
             if active_side != visible_side:
-                self.log("SYSTEM", f"ℹ️ Einzel-Ansicht zeigt {visible_side.upper()} – Justierung für {active_side.upper()} gesperrt.", True)
+                self.log(visible_side, f"ℹ️ Einzel-Ansicht zeigt {visible_side.upper()} – Justierung für {active_side.upper()} gesperrt.", True)
                 return False
 
         if active_side and active_fb:
@@ -994,7 +996,8 @@ class TargetTracker:
                     shot['score'] = new_score
                     shot['raw_score'] = raw_score
 
-            self.log("SYSTEM", f"🎯 Zentrum {active_side.upper()} feinjustiert: X:{new_x:.3f} Y:{new_y:.3f}", True)
+            #self.log(visible_side, f"🎯 Zentrum {active_side.upper()} feinjustiert: X:{new_x:.3f} Y:{new_y:.3f}", True)
+            self.log(active_side, f"🎯 Zentrum {active_side.upper()} feinjustiert: X:{new_x:.3f} Y:{new_y:.3f}", True)
 
         return False
 
@@ -1028,7 +1031,7 @@ class TargetTracker:
                     raw_y = (raw_y - z_oy) / z_factor
 
                 if raw_x < 0:
-                    self.log("SYSTEM", "⚠️ Klick war außerhalb des Bildes! Bitte nochmal.", True)
+                    self.log(s, "⚠️ Klick war außerhalb des Bildes! Bitte nochmal.", True)
                     return
 
                 picked_x, picked_y = int(raw_x), int(raw_y)
@@ -1037,13 +1040,13 @@ class TargetTracker:
                 if clicked_side != s:
                     proj = self.sm.project_point(clicked_side, picked_x, picked_y, s) if (mode == 'edit' and coupled) else None
                     if proj is None:
-                        self.log("SYSTEM", "⚠️ Klick war auf der falschen Seite! Bitte nochmal.", True)
+                        self.log(s, "⚠️ Klick war auf der falschen Seite! Bitte nochmal.", True)
                         return
                     picked_x, picked_y = round(proj[0], 1), round(proj[1], 1) 
                 
                 if mode == 'center':
                     self.sm.set_nullpunkt(s, picked_x, picked_y)
-                    self.log("SYSTEM", f"🎯 Neues Zentrum {s.upper()} gesetzt: X:{picked_x} Y:{picked_y}", True)
+                    self.log(s, f"🎯 Neues Zentrum {s.upper()} gesetzt: X:{picked_x} Y:{picked_y}", True)
                     
                     old_fb = self.calib_feedback_left if s == 'left' else self.calib_feedback_right
                     new_fb = {
@@ -1069,7 +1072,7 @@ class TargetTracker:
                 else:
                     self.picked_coords = (picked_x, picked_y) 
                     self.picked_coords_ready = True
-                    self.log("SYSTEM", f"✅ Koordinaten für Treffer übernommen!", True)
+                    self.log(s, f"✅ Koordinaten für Treffer übernommen!", True)
                     return
                 
         if event == cv2.EVENT_LBUTTONDOWN:
@@ -1141,14 +1144,14 @@ class TargetTracker:
                 cx1, cy1, cx2, cy2 = self.renderer.btn_center_left_coords
                 if cx1 <= x <= cx2 and cy1 <= y <= cy2:
                     self.active_picker = {'mode': 'center', 'side': 'left'}
-                    self.log("SYSTEM", "🎯 Klicke ins LINKE Kamerabild, um das neue Zentrum zu setzen!", True)
+                    self.log('left', "🎯 Klicke ins LINKE Kamerabild, um das neue Zentrum zu setzen!", True)
                     return
             
             if self.nutze_kamera_rechts and getattr(self.renderer, 'btn_center_right_coords', None):
                 cx1, cy1, cx2, cy2 = self.renderer.btn_center_right_coords
                 if cx1 <= x <= cx2 and cy1 <= y <= cy2:
                     self.active_picker = {'mode': 'center', 'side': 'right'}
-                    self.log("SYSTEM", "🎯 Klicke ins RECHTE Kamerabild, um das neue Zentrum zu setzen!", True)
+                    self.log('right', "🎯 Klicke ins RECHTE Kamerabild, um das neue Zentrum zu setzen!", True)
                     return
             
             if getattr(self.renderer, 'btn_highscore_coords', None):
@@ -1656,7 +1659,7 @@ class TargetTracker:
         coupled = bool(self.sm.kamera_kopplung and self.nutze_kamera_links and self.nutze_kamera_rechts)
         side_shots = self.sm.shots if coupled else self.sm.get_shots_for_side(side)
         if not side_shots:
-            self.log("SYSTEM", f"Keine Treffer auf {'links' if side=='left' else 'rechts'} zum Editieren.", True)
+            self.log(side, f"Keine Treffer auf {'links' if side=='left' else 'rechts'} zum Editieren.", True)
             return
 
         #self.show_pause_screen(f"Treffer bearbeiten - {'Links' if side=='left' else 'Rechts'}")
@@ -1741,7 +1744,7 @@ class TargetTracker:
             def make_pick_cmd(xv, yv, sv, s_name):
                 def cmd():
                     self.active_picker = {'x_var': xv, 'y_var': yv, 'score_var': sv, 'side': s_name}
-                    self.log("SYSTEM", f"🎯 Klicke nun in das {s_name.upper()} Kamerabild!", True)
+                    self.log(s_name, f"🎯 Klicke nun in das {s_name.upper()} Kamerabild!", True)
                 return cmd
 
             #tk.Button(row_frame, text="🎯", bg="#5bc0de", fg="black", command=make_pick_cmd(x_var, y_var, score_var, side)).grid(row=0, column=5, padx=2)
