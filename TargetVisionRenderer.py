@@ -218,7 +218,7 @@ class TargetVisionRenderer:
         line_h = 25
 
         # Untere Schutzkante: lässt sicher Platz für 2-zeilige Leiste (65px) + blinkendes L/R (~45px) / Serien-Footer
-        bottom_limit_y = win_h - 122
+        bottom_limit_y = win_h - 90
         avail_for_rest = bottom_limit_y - start_y_hud - first_line_h - 42
         max_items = max(1, 1 + (avail_for_rest // line_h))
 
@@ -241,7 +241,7 @@ class TargetVisionRenderer:
 
         score_col_offset = max(55, w_n_num + 14)
         content_w = max(w_titel, score_col_offset + w_n_score, w_ges_lbl + 10 + w_ges_val)
-        box_w = content_w + 20
+        box_w = content_w + 5
 
         box_x = max(start_x + 10, right_edge - box_w - 10)
         y_sum_line = start_y_hud + first_line_h + (len(display_shots_rev) - 1) * line_h + 10
