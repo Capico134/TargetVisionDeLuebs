@@ -287,9 +287,23 @@ class LaborUIBuilder:
         #cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
         #cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
         cfg_menu = tk.Menu(btn_cfg_menu, tearoff=0, font=("Arial", 10))
+        del_menu = tk.Menu(cfg_menu, tearoff=0, font=("Arial", 10))
         btn_cfg_menu.config(menu=cfg_menu)
         cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
         cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
+
+        def delete_config_file(filepath, filename):
+            if not messagebox.askyesno(
+                "Config-Datei löschen",
+                f"Möchtest du diese gespeicherte Konfiguration wirklich dauerhaft löschen?\n\n{filename}",
+                icon="warning"
+            ):
+                return
+            try:
+                os.remove(filepath)
+                self.app.print_log("SYSTEM", f"🗑️ Config-Datei gelöscht: {filename}")
+            except Exception as e:
+                messagebox.showerror("Fehler", f"Konnte Datei nicht löschen:\n{e}")
 
         def populate_cfg_menu():
             # Alles ab Index 2 (hinter Laden / Sichern) frisch aufbauen
@@ -334,6 +348,20 @@ class LaborUIBuilder:
                     label=f"   … und {len(ini_files) - max_items} weitere (über 'Laden...' öffnen)",
                     state=tk.DISABLED
                 )
+            
+            del_menu.delete(0, tk.END)
+            for mtime, fname in ini_files[:max_items]:
+                full_path = os.path.abspath(os.path.join(cfg_dir, fname))
+                display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
+                date_str = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
+                del_menu.add_command(
+                    label=display_name,
+                    accelerator=f"({date_str})",
+                    command=lambda p=full_path, n=fname: delete_config_file(p, n)
+                )
+
+            cfg_menu.add_separator()
+            cfg_menu.add_cascade(label="🗑️ Datei löschen", menu=del_menu)    
 
         cfg_menu.config(postcommand=populate_cfg_menu)
         #ENDE EINSTELLUNGEN SPEICHER!!!!!!!!!!!!!!!!!!!!!
