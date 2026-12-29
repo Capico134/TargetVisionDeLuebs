@@ -245,8 +245,11 @@ class DateiManager:
         self.write_log(f"SYSTEM: 💾 {os.path.basename(ini_path)} (Bulk-Update) erfolgreich gespeichert.")
         return True
 
-    def export_config_ini(self, filepath, config_ram):
-        """Sichert config_ram als vollwertige .ini-Datei inkl. aller Kommentare aus der lokalen Vorlage."""
+    CONFIG_META_START = "# --- TargetVision Config-Sicherung ---"
+    CONFIG_META_END = "# -------------------------------------"
+
+    def export_config_ini(self, filepath, config_ram, metadata=None):
+        """Sichert config_ram als vollwertige .ini-Datei inkl. Kommentare und optionalem Metadaten-Kopf."""
         import shutil
         same_as_active = (
             os.path.exists(self.CONFIG_FILE)
@@ -261,7 +264,52 @@ class DateiManager:
             sec: {k: str(v).strip() for k, v in config_ram.items(sec)}
             for sec in config_ram.sections()
         }
-        return self.update_ini_file_bulk(updates, target_file=filepath, make_backup=same_as_active)
+        ok = self.update_ini_file_bulk(updates, target_file=filepath, make_backup=same_as_active)
+
+        if ok and metadata and not same_as_active:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                lines = f.readlines()
+
+            # Evtl. vorhandenen alten Metadaten-Kopf sauber entfernen (keine Duplikate)
+            if lines and lines[0].strip() == self.CONFIG_META_START:
+                for idx, line in enumerate(lines):
+                    if line.strip() == self.CONFIG_META_END:
+                        lines = lines[idx + 1:]
+                        if lines and lines[0].strip() == "":
+                            lines = lines[1:]
+                        break
+
+            header = [f"{self.CONFIG_META_START}\n"]
+            for k, v in metadata.items():
+                header.append(f"# {k}: {v}\n")
+            header.append(f"{self.CONFIG_META_END}\n\n")
+
+            with open(filepath, 'w', encoding='utf-8') as f:
+                f.writelines(header + lines)
+
+        return ok
+
+    def read_config_metadata(self, filepath):
+        """Liest den optionalen Kommentar-Metadaten-Kopf einer gesicherten .ini-Datei aus."""
+        meta = {}
+        if not filepath or not os.path.exists(filepath):
+            return meta
+
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                first_line = f.readline()
+                if first_line.strip() != self.CONFIG_META_START:
+                    return meta
+                for line in f:
+                    stripped = line.strip()
+                    if stripped == self.CONFIG_META_END:
+                        break
+                    if stripped.startswith("#") and ":" in stripped:
+                        k, v = stripped.lstrip("#").split(":", 1)
+                        meta[k.strip()] = v.strip()
+        except Exception:
+            pass
+        return meta
 
     def load_or_create_config(self):
         """Lädt die Konfiguration, erstellt sie neu oder führt Patches aus."""

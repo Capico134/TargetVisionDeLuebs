@@ -1082,12 +1082,34 @@ class LaborContext:
         if not save_path:
             return
 
+        # Quelle kompakt zusammenbauen (analog zum Fenstertitel)
+        zip_path = getattr(app, 'current_zip_path', None)
+        if zip_path:
+            src_parts = [os.path.basename(zip_path)]
+            meta_orig = (getattr(app, 'original_match_data', None) or {}).get('metadata', {})
+            if meta_orig.get('version'):
+                src_parts.append(f"v{meta_orig['version']}")
+            zeit = meta_orig.get('timestamp', meta_orig.get('start_zeit', ''))
+            if zeit:
+                src_parts.append(zeit[:-3] if len(zeit) > 10 else zeit)
+            if meta_orig.get('spieler'):
+                src_parts.append(meta_orig['spieler'])
+            quelle_str = " | ".join(src_parts)
+        else:
+            quelle_str = "Lokale config.ini (Stand-Alone)"
+
+        export_meta = {
+            "Gespeichert am": datetime.now().strftime("%d.%m.%Y %H:%M"),
+            "App-Version": f"v{self.dm.get_current_version()}",
+            "Quelle": quelle_str,
+        }
+
         try:
-          self.dm.export_config_ini(save_path, app.package_data['config'])
-          app.print_log("SYSTEM", f"💾 Config-Datei gesichert (inkl. Kommentare): {os.path.basename(save_path)}")
-          messagebox.showinfo("Gesichert", f"Konfiguration vollständig gesichert unter:\n{save_path}")
+            self.dm.export_config_ini(save_path, app.package_data['config'], metadata=export_meta)
+            app.print_log("SYSTEM", f"💾 Config-Datei gesichert (inkl. Kommentare & Metadaten): {os.path.basename(save_path)}")
+            messagebox.showinfo("Gesichert", f"Konfiguration vollständig gesichert unter:\n{save_path}")
         except Exception as e:
-          messagebox.showerror("Fehler", f"Konnte Config-Datei nicht speichern:\n{e}")
+            messagebox.showerror("Fehler", f"Konnte Config-Datei nicht speichern:\n{e}")
 
     def load_config_ini(self, app):
         """Lädt Parameter aus einer .ini-Datei mit Checkbox-Auswahl ins Labor (ohne lokale config.ini zu überschreiben)."""
@@ -1117,11 +1139,23 @@ class LaborContext:
         if not diffs:
             messagebox.showinfo("Keine Unterschiede", "Die gewählte Datei ist bereits zu 100 % identisch mit dem aktuellen Stand im Labor.")
             return
+        
+        file_meta = self.dm.read_config_metadata(filepath)
+        curr_ver = f"v{self.dm.get_current_version()}"
 
+        if file_meta:
+            meta_info = (
+                f"📄 Gespeichert am: {file_meta.get('Gespeichert am', 'unbekannt')}  |  Quelle: {file_meta.get('Quelle', 'unbekannt')}\n"
+                f"🏷️ Version: Datei {file_meta.get('App-Version', 'unbekannt')}  ↔  Aktuell {curr_ver}\n\n"
+            )
+        else:
+            meta_info = f"📄 Ältere / manuelle Datei (keine Export-Metadaten)  |  Aktuelle Version: {curr_ver}\n\n"
+        
         selected = self._show_config_diff_dialog(
             app,
             title=f"Config-Datei laden – {os.path.basename(filepath)}",
             intro_text=(
+                f"{meta_info}"
                 f"Wähle aus, welche Parameter aus '{os.path.basename(filepath)}' ins Labor geladen werden sollen.\n"
                 "Hinweis: Deine aktive config.ini wird erst beim Klick auf 'Einstellungen speichern' überschrieben."
             ),
@@ -1130,6 +1164,19 @@ class LaborContext:
             confirm_bg="#2980b9",
             missing_color="#c0392b"
         )
+        
+        #selected = self._show_config_diff_dialog(
+        #    app,
+        #    title=f"Config-Datei laden – {os.path.basename(filepath)}",
+        #    intro_text=(
+        #        f"Wähle aus, welche Parameter aus '{os.path.basename(filepath)}' ins Labor geladen werden sollen.\n"
+        #        "Hinweis: Deine aktive config.ini wird erst beim Klick auf 'Einstellungen speichern' überschrieben."
+        #    ),
+        #    groups=[(f"📂 Abweichende Parameter aus {os.path.basename(filepath)}", diffs, True, "#2980b9")],
+        #    confirm_label="Ins Labor laden",
+        #    confirm_bg="#2980b9",
+        #    missing_color="#c0392b"
+        #)
         if not selected:
             return
 
