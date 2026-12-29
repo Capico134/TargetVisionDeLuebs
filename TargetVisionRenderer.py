@@ -209,69 +209,76 @@ class TargetVisionRenderer:
             available_w = int((orig_w - self.w_left_displayed) * self.scale_x)
             right_edge = start_x + available_w
     
-        # ==========================================  # <--- BLEIBT SO
+        # ==========================================
         # TEIL 1: TREFFER-LISTE (HUD am Rand)
         # ==========================================
+        font = cv2.FONT_HERSHEY_SIMPLEX
         start_y_hud = max(80, top_y)
-        line_h = 25   # <--- BLEIBT SO5   
-        max_items = max(5, (win_h - start_y_hud - 80) // line_h)
-        box_w = 95 + (self.nachkommastellen * 15)  
-    
+        first_line_h = 46
+        line_h = 25
+
+        # Untere Schutzkante: lässt sicher Platz für 2-zeilige Leiste (65px) + blinkendes L/R (~45px) / Serien-Footer
+        bottom_limit_y = win_h - 122
+        avail_for_rest = bottom_limit_y - start_y_hud - first_line_h - 42
+        max_items = max(1, 1 + (avail_for_rest // line_h))
+
         total_shots = len(side_shots)
         display_shots = side_shots[-max_items:] if total_shots > max_items else side_shots
-        display_shots_rev = list(reversed(display_shots)) 
-        
+        display_shots_rev = list(reversed(display_shots))
+
+        # Dynamische Breite aus dem größten Treffer, der Summe und dem Titel berechnen
+        titel = "Treffer (L+R)" if side == 'all' else ("Treffer (L)" if side == 'left' else "Treffer (R)")
+        newest_num_txt = f"{total_shots}:"
+        newest_score_txt = f"{display_shots_rev[0].get('score', 0.0):.{self.nachkommastellen}f}"
+        gesamt = sum(s.get('score', 0.0) for s in side_shots)
+        gesamt_val = f"{gesamt:.{self.nachkommastellen}f}"
+
+        (w_titel, _), _ = cv2.getTextSize(titel, font, 0.5, 1)
+        (w_n_num, _), _ = cv2.getTextSize(newest_num_txt, font, 0.95, 2)
+        (w_n_score, _), _ = cv2.getTextSize(newest_score_txt, font, 1.3, 3)
+        (w_ges_lbl, _), _ = cv2.getTextSize("Ges.:", font, 0.55, 1)
+        (w_ges_val, _), _ = cv2.getTextSize(gesamt_val, font, 0.65, 2)
+
+        score_col_offset = max(55, w_n_num + 14)
+        content_w = max(w_titel, score_col_offset + w_n_score, w_ges_lbl + 10 + w_ges_val)
+        box_w = content_w + 20
+
         box_x = max(start_x + 10, right_edge - box_w - 10)
-        box_h = (len(display_shots_rev) + 2) * line_h
-        
+        y_sum_line = start_y_hud + first_line_h + (len(display_shots_rev) - 1) * line_h + 10
+        y_total = y_sum_line + 22
+
         # Transparente Box zeichnen
         x1, y1 = max(0, box_x - 10), max(0, start_y_hud - 25)
-        x2, y2 = min(combined_view.shape[1], box_x + box_w), min(combined_view.shape[0], start_y_hud + box_h)
+        x2, y2 = min(combined_view.shape[1], box_x + box_w), min(combined_view.shape[0], y_total + 10)
         if x2 > x1 and y2 > y1:
             roi = combined_view[y1:y2, x1:x2]
             dark_box = np.full(roi.shape, (20, 20, 20), dtype=np.uint8)
             cv2.addWeighted(roi, 0.6, dark_box, 0.4, 0, roi)
-        
-        #titel = "Treffer (L)" if side == 'left' else "Treffer (R)"
-        titel = "Treffer (L+R)" if side == 'all' else ("Treffer (L)" if side == 'left' else "Treffer (R)")
-        cv2.putText(combined_view, titel, (box_x - 5, start_y_hud - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+
+        cv2.putText(combined_view, titel, (box_x - 5, start_y_hud - 8), font, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
         cv2.line(combined_view, (box_x - 5, start_y_hud - 2), (box_x + box_w - 5, start_y_hud - 2), (100, 100, 100), 1)
-        
+
         for i, shot in enumerate(display_shots_rev):
-            shot_num = total_shots - i  
+            shot_num = total_shots - i
             score_val = shot.get('score', 0.0)
             text_color = (0, 255, 255) if score_val < 10.0 else (0, 255, 0)
-            text = f" {shot_num}:"
-            
+            num_txt = f"{shot_num}:"
             score_str = f"{score_val:.{self.nachkommastellen}f}"
-            y_pos = start_y_hud + 20 + (i * line_h)
-            
+
             if i == 0:
-                f_scale_num = 0.55
-                f_scale_score = 0.65
-                thick = 2
-                color_num = (255, 255, 255)
+                y_pos = start_y_hud + 36
+                cv2.putText(combined_view, num_txt, (box_x - 5, y_pos), font, 0.95, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.putText(combined_view, score_str, (box_x - 5 + score_col_offset, y_pos), font, 1.3, text_color, 3, cv2.LINE_AA)
+                if len(display_shots_rev) > 1:
+                    cv2.line(combined_view, (box_x - 5, y_pos + 10), (box_x + box_w - 5, y_pos + 10), (70, 70, 70), 1)
             else:
-                f_scale_num = 0.5
-                f_scale_score = 0.55
-                thick = 1
-                color_num = (200, 200, 200)
-    
-            cv2.putText(combined_view, text, (box_x - 5, y_pos), cv2.FONT_HERSHEY_SIMPLEX, f_scale_num, color_num, thick, cv2.LINE_AA)
-            cv2.putText(combined_view, score_str, (box_x + 50, y_pos), cv2.FONT_HERSHEY_SIMPLEX, f_scale_score, text_color, thick, cv2.LINE_AA)
-            
-            if i == 0 and len(display_shots_rev) > 1:
-                cv2.line(combined_view, (box_x - 5, y_pos + 8), (box_x + box_w - 5, y_pos + 8), (70, 70, 70), 1)
-    
-        y_sum = start_y_hud + 8 + len(display_shots_rev) * line_h
-        cv2.line(combined_view, (box_x - 5, y_sum), (box_x + box_w - 5, y_sum), (100, 100, 100), 1)
-        
-        gesamt = sum(s.get('score', 0.0) for s in side_shots)
-        gesamt_val = f"{gesamt:.{self.nachkommastellen}f}"
-        y_total = y_sum + 20
-        
-        cv2.putText(combined_view, "Ges.:", (box_x - 5, y_total), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(combined_view, gesamt_val, (box_x + 45, y_total), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (50, 200, 255), 2, cv2.LINE_AA)
+                y_pos = start_y_hud + first_line_h + 20 + ((i - 1) * line_h)
+                cv2.putText(combined_view, num_txt, (box_x - 5, y_pos), font, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
+                cv2.putText(combined_view, score_str, (box_x - 5 + score_col_offset, y_pos), font, 0.55, text_color, 1, cv2.LINE_AA)
+
+        cv2.line(combined_view, (box_x - 5, y_sum_line), (box_x + box_w - 5, y_sum_line), (100, 100, 100), 1)
+        cv2.putText(combined_view, "Ges.:", (box_x - 5, y_total), font, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(combined_view, gesamt_val, (box_x - 5 + w_ges_lbl + 10, y_total), font, 0.65, (50, 200, 255), 2, cv2.LINE_AA)
     
         # ==========================================
         # TEIL 2: SERIEN-BALKEN (Footer)
