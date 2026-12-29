@@ -19,7 +19,7 @@ from CameraDeLuebs import AsyncCamera # <--- NEU!
 from TargetVisionCapture import TargetVisionCapture  # <--- NEU: Unser Capture/Stream-Modul
 
 class TargetTracker:
-    CALIB_FEEDBACK_DURATION = 6.0  # Sekunden für Referenzbild + grüne Orientierungsringe beim Justieren
+    CALIB_FEEDBACK_DURATION = 10.0  # Sekunden für Referenzbild + grüne Orientierungsringe beim Justieren
     @property
     def is_recording(self): return getattr(self, 'capture', None) and self.capture.is_recording
     @property

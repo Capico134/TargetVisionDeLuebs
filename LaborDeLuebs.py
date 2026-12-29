@@ -349,13 +349,14 @@ class LaborApp:
 
 
 
-    def apply_config_to_ui(self, config_ram):
-        """Zentrale Methode: Füttert alle UI-Slider mit den Werten eines Configconfig_rams."""
+    def apply_config_to_ui(self, config_ram, keep_baseline=False):
+        """Zentrale Methode: Füttert alle UI-Slider mit den Werten eines Config-Parsers."""
         if config_ram:
             if not config_ram.has_section('Erkennung'):
                 config_ram.add_section('Erkennung')
-                
-            self.original_values = {}
+
+            if not keep_baseline:
+                self.original_values = {}
             
             # 1. SONDERFALL: Nur noch Legacy-Migration für Uralt-Configs (Pixel zu mm)
             if not config_ram.has_option('Erkennung', 'caliber_durchmesser') and config_ram.has_option('Erkennung', 'caliber_radius'):
@@ -432,7 +433,9 @@ class LaborApp:
                     val = config_ram.getfloat('Erkennung', key, fallback=fallback_val)
                         
                 # DER ELA-FIX: Erst die Baseline setzen, DANN den Trace auslösen!
-                self.original_values[str(tk_var)] = val
+                #self.original_values[str(tk_var)] = val
+                if not keep_baseline:
+                    self.original_values[str(tk_var)] = val
                 tk_var.set(val)
             
             # =================================================================
@@ -451,7 +454,8 @@ class LaborApp:
             
             # Da wir auch hier getfloat MIT Fallback nutzen, werden fehlende 
             # Kamera-Parameter (wie 'linsen_verzerrung) sofort vom config_ram geheilt!
-            self.orig_calib = {
+            if not keep_baseline:
+                self.orig_calib = {
                 'left_x': config_ram.getfloat('Kameras', 'px_pro_mm_x_links', fallback=5.0),
                 'left_y': config_ram.getfloat('Kameras', 'px_pro_mm_y_links', fallback=5.0),
                 'left_fisch': config_ram.getfloat('Kameras', 'linsen_verzerrung_links', fallback=0.0),
@@ -466,20 +470,17 @@ class LaborApp:
                 'right_off_y': config_ram.getint('Kameras', 'lens_offset_y_rechts', fallback=0),
                 'left_limit': config_ram.getfloat('Kameras', 'linsen_verzerrung_limit_links', fallback=0.0),
                 'right_limit': config_ram.getfloat('Kameras', 'linsen_verzerrung_limit_rechts', fallback=0.0),
-            }
+                }
             
             # ---> NEU: Initialen Push der Kalibrierungsdaten in die Slider erzwingen, 
             # BEVOR der Dirty-Marker scharfgeschaltet wird!
             self.update_calib_sliders()
-
-            # =================================================================
-            # ---> SCHRITT 1: Kompletten Original-Snapshot ALLER Config-Werte sichern <---
-            # =================================================================
-            self.orig_config_snapshot = {}
-            for sec in config_ram.sections():
-                self.orig_config_snapshot[sec] = {}
-                for k, v in config_ram.items(sec):
-                    self.orig_config_snapshot[sec][k] = str(v).strip()
+            if not keep_baseline:
+                self.orig_config_snapshot = {}
+                for sec in config_ram.sections():
+                    self.orig_config_snapshot[sec] = {}
+                    for k, v in config_ram.items(sec):
+                        self.orig_config_snapshot[sec][k] = str(v).strip()
 
     def get_orig_config_value(self, section, key, fallback=None):
         """Liefert den unveränderten Originalwert aus dem geladenen Snapshot."""
@@ -1051,6 +1052,12 @@ class LaborApp:
     def apply_to_live(self):
         # ---> DELEGIERT AN DEN CONTEXT <---
         self.labor_context.apply_to_live(self)
+        
+    def load_config_ini(self):
+        self.labor_context.load_config_ini(self)
+
+    def save_config_ini_as(self):
+        self.labor_context.save_config_ini_as(self)    
 
     # ---> DELEGATION AN DEN NAVIGATION-CONTROLLER <---
     #def on_zoom_box_start(self, event): return self.nav_ctrl.on_zoom_box_start(event)

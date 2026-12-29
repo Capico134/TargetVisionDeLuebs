@@ -15,6 +15,16 @@ class ToolTip:
         
         self.widget.bind("<Enter>", self.enter_widget)
         self.widget.bind("<Leave>", self.leave_widget)
+        self.widget.bind("<ButtonPress>", self.hide, add="+")
+    
+    def hide(self, event=None):
+        if self.show_id:
+            self.widget.after_cancel(self.show_id)
+            self.show_id = None
+        self.cancel_hide()
+        if self.tip_window:
+            self.tip_window.destroy()
+            self.tip_window = None
         
     def enter_widget(self, event=None):
         self.cancel_hide()
@@ -94,11 +104,6 @@ class ToolTip:
         label.bind("<Enter>", self.enter_tooltip)
         label.bind("<Leave>", self.leave_tooltip)
         
-    def hide(self):
-        if self.tip_window:
-            self.tip_window.destroy()
-            self.tip_window = None
-
 
 # ==========================================
 # DER UI-BAUMEISTER
@@ -256,10 +261,30 @@ class LaborUIBuilder:
         btn_export.pack(side=tk.LEFT, pady=5, padx=(15, 15))
         ToolTip(btn_export, "Exportiert das aktuell geladene Match inkl. aller manueller Korrekturen als neuen 'Golden Master' in den 'testcases' Ordner.")
         
-        self.app.btn_apply = tk.Button(top_frame, text="✅ Einstellungen speichern", 
-                                   command=self.app.apply_to_live, bg="#27ae60", fg="white", font=("Arial", 10, "bold"))
-        self.app.btn_apply.pack(side=tk.LEFT, pady=5, padx=(0, 15))
-        ToolTip(self.app.btn_apply, "Überschreibt die globale config.ini deines Systems mit den aktuell sichtbaren Werten. Beim Live-Tuning wird das Match sofort damit fortgesetzt.")
+        apply_split = tk.Frame(top_frame)
+        apply_split.pack(side=tk.LEFT, pady=5, padx=(0, 15))
+
+
+        #START EINSTELLUNGEN SPEICHER!!!!!!!!!!!!!!!!!!!!!
+        self.app.btn_apply = tk.Button(
+            apply_split, text="✅ Einstellungen speichern",
+            command=self.app.apply_to_live, bg="#27ae60", fg="white", font=("Arial", 10, "bold")
+        )
+        self.app.btn_apply.pack(side=tk.LEFT)
+        ToolTip(self.app.btn_apply, "Öffnet die Änderungs-Auswahl und schreibt gewählte Werte in die aktive config.ini deines Systems.")
+
+        btn_cfg_menu = tk.Menubutton(
+            apply_split, text="▾", relief=tk.RAISED,
+            bg="#219150", fg="white", font=("Arial", 10, "bold"), padx=4
+        )
+        btn_cfg_menu.pack(side=tk.LEFT, fill=tk.Y)
+        ToolTip(btn_cfg_menu, "Config-Dateien (.ini) laden oder den aktuellen Stand als .ini sichern.")
+
+        cfg_menu = tk.Menu(btn_cfg_menu, tearoff=0, font=("Arial", 10))
+        btn_cfg_menu.config(menu=cfg_menu)
+        cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
+        cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
+        #ENDE EINSTELLUNGEN SPEICHER!!!!!!!!!!!!!!!!!!!!!
         
         btn_erweiterte_einstellungen = tk.Button(top_frame, text="Erweiterte Einstellungen", 
                                    command=self.open_all_settings_dialog, bg="#34495e", fg="white", font=("Arial", 10, "bold"))

@@ -912,318 +912,313 @@ class LaborContext:
         except Exception as e:
             messagebox.showerror("Fehler", f"Beim Exportieren ist ein Fehler aufgetreten:\n{str(e)}")
 
-    def apply_to_live(self, app):
-        if not getattr(app, 'package_data', None):
+    # =========================================================================
+    # ---> ZENTRALE ELA-HELFER: CONFIG-DIFF & CHECKBOX-AUSWAHL <---
+    # =========================================================================
+    @staticmethod
+    def _values_differ(val_a, val_b):
+        """Vergleicht zwei Config-Werte tolerant gegenüber Bool-Schreibweisen und Float-Format."""
+        a_str = str(val_a).strip().strip('\'"').strip()
+        b_str = str(val_b).strip().strip('\'"').strip()
+        a_low, b_low = a_str.lower(), b_str.lower()
+
+        bool_true = ('1', 'true', 'yes', 'on')
+        bool_false = ('0', 'false', 'no', 'off')
+        if (a_low in bool_true or a_low in bool_false) and (b_low in bool_true or b_low in bool_false):
+            return (a_low in bool_true) != (b_low in bool_true)
+
+        try:
+            return abs(float(a_str) - float(b_str)) > 1e-15
+        except ValueError:
+            return a_str != b_str
+
+    @classmethod
+    def _diff_configs(cls, source_cfg, target_cfg):
+        """Liefert alle (section, key, target_val, source_val), die sich in source_cfg von target_cfg unterscheiden."""
+        diffs = []
+        for sec in source_cfg.sections():
+            for key, src_raw in source_cfg.items(sec):
+                src_val = str(src_raw).strip()
+                tgt_val = str(target_cfg.get(sec, key)).strip() if target_cfg.has_option(sec, key) else None
+                if tgt_val is None or cls._values_differ(tgt_val, src_val):
+                    diffs.append((sec, key, tgt_val, src_val))
+        return diffs
+
+    def _show_config_diff_dialog(self, app, title, intro_text, groups,
+                                 confirm_label="Übernehmen", confirm_bg="#27ae60",
+                                 missing_color="#1f618d"):
+        """
+        Einheitlicher Checkbox-Dialog für Smart-Save und Config-Import.
+        groups: Liste aus (gruppen_titel, items, default_checked, header_color)
+        Rückgabe: Liste der angehakten (sec, key, old_val, new_val) oder None bei Abbruch.
+        """
+        dlg = tk.Toplevel(app.root)
+        dlg.title(title)
+        sf = app.root.winfo_fpixels('1i') / 96.0
+        dlg.geometry(f"{int(800 * sf)}x{int(700 * sf)}")
+        dlg.transient(app.root)
+        dlg.grab_set()
+        dlg.focus_force()
+
+        selected_result = [None]
+        item_vars = []  # [(tk.BooleanVar, item_tuple), ...]
+
+        tk.Label(dlg, text=intro_text, justify=tk.LEFT, anchor="w", font=("Arial", 10), padx=12, pady=8).pack(fill=tk.X)
+
+        # Scrollbarer Bereich für Gruppen & Tickbuttons
+        list_outer = tk.Frame(dlg, bd=1, relief=tk.SUNKEN)
+        list_outer.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 8))
+
+        canvas = tk.Canvas(list_outer, bg="#fafafa", highlightthickness=0)
+        scrollbar = ttk.Scrollbar(list_outer, orient="vertical", command=canvas.yview)
+        inner = tk.Frame(canvas, bg="#fafafa")
+
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width))
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        btn_frame = tk.Frame(dlg, pady=10, bg="#f0f0f0")
+        btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
+
+        btn_confirm = tk.Button(btn_frame, text=confirm_label, bg=confirm_bg, fg="white", font=("Arial", 10, "bold"), padx=12)
+        btn_confirm.pack(side=tk.LEFT, padx=15)
+
+        def update_confirm_count(*args):
+            cnt = sum(1 for var, _ in item_vars if var.get())
+            btn_confirm.config(
+                text=f"{confirm_label} ({cnt})",
+                state=(tk.NORMAL if cnt > 0 else tk.DISABLED)
+            )
+
+        for grp_title, items, default_checked, header_color in groups:
+            if not items:
+                continue
+
+            grp_var = tk.BooleanVar(value=default_checked)
+            grp_child_vars = []
+
+            def make_toggle_group(gv, children):
+                def _toggle():
+                    state = gv.get()
+                    for cv in children:
+                        cv.set(state)
+                    update_confirm_count()
+                return _toggle
+
+            grp_chk = tk.Checkbutton(
+                inner,
+                text=f"{grp_title} ({len(items)})",
+                variable=grp_var,
+                command=make_toggle_group(grp_var, grp_child_vars),
+                bg="#eaeaea", fg=header_color, anchor="w",
+                font=("Arial", 10, "bold"), padx=6, pady=4
+            )
+            grp_chk.pack(fill=tk.X, pady=(6, 2), padx=4)
+
+            sorted_items = sorted(items, key=lambda x: 0 if x[2] is None else 1)
+            for item in sorted_items:
+                sec, key, old_val, new_val = item
+                is_missing = (old_val is None)
+                old_txt = "(fehlt)" if is_missing else old_val
+                label = f"[{sec}] {key}:  {old_txt}  ➔  {new_val}"
+
+                var = tk.BooleanVar(value=default_checked)
+                var.trace_add("write", update_confirm_count)
+                grp_child_vars.append(var)
+                item_vars.append((var, item))
+
+                tk.Checkbutton(
+                    inner, text=label, variable=var,
+                    bg="#fafafa",
+                    fg=(missing_color if is_missing else "black"),
+                    anchor="w",
+                    font=("Consolas", 9, "bold" if is_missing else "normal"),
+                    padx=18
+                ).pack(fill=tk.X, pady=1)
+
+        def on_confirm():
+            selected_result[0] = [item for var, item in item_vars if var.get()]
+            dlg.destroy()
+
+        def on_cancel():
+            selected_result[0] = None
+            dlg.destroy()
+
+        btn_confirm.config(command=on_confirm)
+        tk.Button(btn_frame, text="Abbrechen", font=("Arial", 10), command=on_cancel, padx=12).pack(side=tk.RIGHT, padx=15)
+
+        def _on_wheel(event):
+            if event.num == 4 or getattr(event, 'delta', 0) > 0:
+                canvas.yview_scroll(-1, "units")
+            elif event.num == 5 or getattr(event, 'delta', 0) < 0:
+                canvas.yview_scroll(1, "units")
+
+        dlg.bind("<MouseWheel>", _on_wheel)
+        dlg.bind("<Button-4>", _on_wheel)
+        dlg.bind("<Button-5>", _on_wheel)
+        dlg.bind("<Escape>", lambda e: on_cancel())
+        dlg.protocol("WM_DELETE_WINDOW", on_cancel)
+
+        update_confirm_count()
+        app.root.wait_window(dlg)
+        return selected_result[0]
+
+    def save_config_ini_as(self, app):
+        """Speichert den aktuellen Labor-Config-Stand 1:1 als eigenständige .ini-Datei."""
+        if not getattr(app, 'package_data', None) or not app.package_data.get('config'):
             messagebox.showwarning("Fehler", "Es ist keine Konfiguration geladen!")
             return
 
-        current_path = getattr(app, 'current_zip_path', '')
+        save_path = filedialog.asksaveasfilename(
+            title="Config-Datei sichern unter (.ini)",
+            initialfile="config_sicherung.ini",
+            defaultextension=".ini",
+            filetypes=[("INI-Dateien", "*.ini"), ("Alle Dateien", "*.*")]
+        )
+        if not save_path:
+            return
 
-        #changed_items = [] 
-        #changed_keys = []
-        #print("\n" + "="*60)
-        #print("🔍 [SMART-SAVE DIAGNOSE] Starte Parameter-Abgleich...")
-        #print("="*60)
-        #
-        #if app.package_data and 'config' in app.package_data:
-        #    config_ram = app.package_data['config']
-        #    
-        #    for section in config_ram.sections():
-        #        for key, curr_val_raw in config_ram.items(section):
-        #            curr_val = str(curr_val_raw).strip()
-        #            orig_val = app.get_orig_config_value(section, key, fallback=None)
-        #            
-        #            if orig_val is not None:
-        #                if app.is_config_value_changed(section, key, curr_val):
-        #                    print(f"  🔴 [GEÄNDERT] [{section}] {key} -> Alt: '{orig_val}' | Neu: '{curr_val}'")
-        #                    changed_items.append((section, key, orig_val, curr_val))
-        #                    changed_keys.append(f"[{section}] {key}" if key in ('rgb_r', 'rgb_g', 'rgb_b', 'tolerance', 'min_area_percent', 'cut_top', 'cut_bottom', 'cut_left', 'cut_right') else key)
-        #                else:
-        #                    print(f"  🟢 [Gleich]   [{section}] {key}")
-        #            else:
-        #                print(f"  ⚠️ [Kein Originalwert im Snapshot] [{section}] {key} (Neu angelegt: '{curr_val}')")
-        #                changed_items.append((section, key, None, curr_val))
-        #                changed_keys.append(key)
-        #
-        #print("="*60)
-        #print(f"📋 Endergebnis: {len(changed_items)} geänderte Parameter erkannt -> {changed_keys}")
-        #print("="*60 + "\n")
+        try:
+          self.dm.export_config_ini(save_path, app.package_data['config'])
+          app.print_log("SYSTEM", f"💾 Config-Datei gesichert (inkl. Kommentare): {os.path.basename(save_path)}")
+          messagebox.showinfo("Gesichert", f"Konfiguration vollständig gesichert unter:\n{save_path}")
+        except Exception as e:
+          messagebox.showerror("Fehler", f"Konnte Config-Datei nicht speichern:\n{e}")
 
-        ##########START
+    def load_config_ini(self, app):
+        """Lädt Parameter aus einer .ini-Datei mit Checkbox-Auswahl ins Labor (ohne lokale config.ini zu überschreiben)."""
+        if not getattr(app, 'package_data', None) or not app.package_data.get('config'):
+            messagebox.showwarning("Fehler", "Es ist keine Basis-Konfiguration geladen!")
+            return
 
+        filepath = filedialog.askopenfilename(
+            title="Config-Datei laden (.ini)",
+            filetypes=[("INI-Dateien", "*.ini"), ("Alle Dateien", "*.*")]
+        )
+        if not filepath:
+            return
 
-        # Echte lokale config.ini sauber und rein lesend über den DateiManager holen
-        disk_config = self.dm.read_config_readonly()
+        #loaded_cfg = configparser.ConfigParser()
+        try:
+          loaded_cfg = self.dm.read_config_readonly(filepath, apply_legacy=True)
+          if not loaded_cfg.sections():
+              messagebox.showerror("Fehler", "Die Datei enthält keine gültigen INI-Sektionen.")
+              return
+        except Exception as e:
+          messagebox.showerror("Fehler", f"Konnte INI-Datei nicht lesen:\n{e}")
+          return
 
-        def values_differ(val_a, val_b):
-            a_str = str(val_a).strip().strip('\'"').strip()
-            b_str = str(val_b).strip().strip('\'"').strip()
-            a_low, b_low = a_str.lower(), b_str.lower()
+        config_ram = app.package_data['config']
+        diffs = self._diff_configs(loaded_cfg, config_ram)
+        if not diffs:
+            messagebox.showinfo("Keine Unterschiede", "Die gewählte Datei ist bereits zu 100 % identisch mit dem aktuellen Stand im Labor.")
+            return
 
-            bool_true = ('1', 'true', 'yes', 'on')
-            bool_false = ('0', 'false', 'no', 'off')
-            if (a_low in bool_true or a_low in bool_false) and (b_low in bool_true or b_low in bool_false):  # <--- BLEIBT SO
-                return (a_low in bool_true) != (b_low in bool_true)
+        selected = self._show_config_diff_dialog(
+            app,
+            title=f"Config-Datei laden – {os.path.basename(filepath)}",
+            intro_text=(
+                f"Wähle aus, welche Parameter aus '{os.path.basename(filepath)}' ins Labor geladen werden sollen.\n"
+                "Hinweis: Deine aktive config.ini wird erst beim Klick auf 'Einstellungen speichern' überschrieben."
+            ),
+            groups=[(f"📂 Abweichende Parameter aus {os.path.basename(filepath)}", diffs, True, "#2980b9")],
+            confirm_label="Ins Labor laden",
+            confirm_bg="#2980b9",
+            missing_color="#c0392b"
+        )
+        if not selected:
+            return
 
-            try:
-                return abs(float(a_str) - float(b_str)) > 1e-15
-            except ValueError:
-                return a_str != b_str  # <--- BLEIBT SO
+        for sec, key, _, new_val in selected:
+            if not config_ram.has_section(sec):
+                config_ram.add_section(sec)
+            config_ram.set(sec, key, str(new_val))
 
-        labor_changed_items = []  # (section, key, disk_val, curr_val) -> aktiv im Labor verstellt (vs. ZIP)
-        other_disk_diffs = []     # (section, key, disk_val, curr_val) -> unverändert im Labor, aber != lokale config.ini
+        app._is_loading = True
+        try:
+            app.apply_config_to_ui(config_ram, keep_baseline=True)
+        finally:
+            app._is_loading = False
 
-        print("\n" + "="*60)
-        print("🔍 [SMART-SAVE DIAGNOSE] Zwei-Ebenen-Abgleich (ZIP & lokale config.ini)...")
-        print("="*60)
+        if getattr(app, 'current_zip_path', None):
+            app.on_param_change(force=True)
 
-        if app.package_data and 'config' in app.package_data:
-            config_ram = app.package_data['config']
+        app.print_log("SYSTEM", f"📂 {len(selected)} Parameter aus '{os.path.basename(filepath)}' ins Labor übernommen (rot markiert).")
 
-            for section in config_ram.sections():
-                for key, curr_val_raw in config_ram.items(section):
-                    curr_val = str(curr_val_raw).strip()
-                    orig_zip_val = app.get_orig_config_value(section, key, fallback=None)
-                    changed_in_labor = (orig_zip_val is None) or app.is_config_value_changed(section, key, curr_val)
-
-                    disk_val = str(disk_config.get(section, key)).strip() if disk_config.has_option(section, key) else None
-                    differs_from_disk = (disk_val is None) or values_differ(disk_val, curr_val)
-
-                    if changed_in_labor:
-                        print(f"  🔴 [LABOR]    [{section}] {key} -> ZIP: '{orig_zip_val}' | Lokal: '{disk_val}' | Neu: '{curr_val}'")
-                        labor_changed_items.append((section, key, disk_val, curr_val))
-                    elif differs_from_disk:
-                        print(f"  🟠 [LOKAL!=]  [{section}] {key} -> Lokal: '{disk_val}' | ZIP: '{curr_val}'")
-                        other_disk_diffs.append((section, key, disk_val, curr_val))
-                    else:
-                        print(f"  🟢 [Gleich]   [{section}] {key}")
-
-        total_disk_diffs = len(labor_changed_items) + len(other_disk_diffs)
-        print("="*60)
-        print(f"📋 Ergebnis: {len(labor_changed_items)} im Labor geändert | {len(other_disk_diffs)} weitere Abweichungen zur lokalen config.ini")
-        print("="*60 + "\n")
-
-        apply_mode = "ALL"
-
-        if not current_path:
-            titel = "Globale Einstellungen speichern"
-            text = "Möchtest du diese Werte direkt in die System-Konfiguration schreiben?\n\n▶ Sie gelten ab sofort als Standard für alle NEUEN Matches.\n\nDas Labor wird danach geschlossen."
-            if not messagebox.askyesno(titel, text):
-                return
-
-        elif os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
-            titel = "Live-System aktualisieren"
-            text = "Möchtest du diese Einstellungen an das laufende System am Schießstand senden?\n\n▶ Das aktuelle Match wird sofort damit fortgesetzt.\n▶ Das Labor wird danach geschlossen."
-            if not messagebox.askyesno(titel, text):
-                return
-
-        else:
-            if not labor_changed_items and not other_disk_diffs:
-                titel = "Keine Unterschiede erkannt"
-                text = (
-                    "Die Konfiguration im Labor ist bereits zu 100 % identisch mit deiner lokalen config.ini.\n\n"
-                    "Möchtest du sie trotzdem erneut speichern?"
-                )
-                if not messagebox.askyesno(titel, text):
-                    return
-                apply_mode = "ALL"
-            else:
-                def format_diff_lines(items, max_len=99):
-                    lines = []
-                    for sec, k, d_v, c_v in items[:max_len]:
-                        if d_v is None:
-                            lines.append(f"• [{sec}] {k}: (fehlt lokal) ➔ {c_v}")
-                        else:
-                            lines.append(f"• [{sec}] {k}: {d_v} ➔ {c_v}")
-                    if len(items) > max_len:
-                        lines.append(f"... und {len(items) - max_len} weitere.")
-                    return "\n".join(lines)
-
-                titel = "Intelligentes Speichern (Smart-Save)"
-                msg_parts = ["Du betrachtest gerade ein historisches Match-Paket.\n"]
-
-                if labor_changed_items:
-                    msg_parts.append(
-                        f"🔴 IM LABOR GEÄNDERT ({len(labor_changed_items)}) – wird bei [Nur Geänderte] übernommen:\n"
-                        f"{format_diff_lines(labor_changed_items)}\n"
-                    )
-                else:
-                    msg_parts.append("ℹ️ Du hast im Labor selbst keine Parameter verändert.\n")
-
-                if other_disk_diffs:
-                    msg_parts.append(
-                        f"🟠 WEITERE ABWEICHUNGEN ZUR LOKALEN config.ini ({len(other_disk_diffs)}) – werden ZUSÄTZLICH bei [Alles Überschreiben] geändert:\n"
-                        f"{format_diff_lines(other_disk_diffs)}\n"
-                    )
-
-                msg_parts.append("Wie möchtest du speichern?")
-                msg = "\n".join(msg_parts)
-
-                def custom_prompt():
-                    result = tk.StringVar(value="")
-                    dlg = tk.Toplevel(app.root)
-                    dlg.title(titel)
-                    sf = app.root.winfo_fpixels('1i') / 96.0
-                    w, h = int(620 * sf), int(480 * sf)
-                    dlg.geometry(f"{w}x{h}")
-                    dlg.attributes('-topmost', True)
-                    dlg.focus_force()
-
-                    btn_frame = tk.Frame(dlg, pady=12, bg="#f0f0f0")
-                    btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
-
-                    def set_res(val):
-                        result.set(val)
-                        dlg.destroy()
-
-                    if labor_changed_items:
-                        tk.Button(
-                            btn_frame,
-                            text=f"Nur Geänderte ({len(labor_changed_items)})",
-                            bg="#27ae60", fg="white", font=("Arial", 10, "bold"),
-                            command=lambda: set_res("CHANGED")
-                        ).pack(side=tk.LEFT, padx=15)
-
-                    tk.Button(
-                        btn_frame,
-                        text=f"Alles Überschreiben ({total_disk_diffs})",
-                        bg="#e74c3c", fg="white", font=("Arial", 10, "bold"),
-                        command=lambda: set_res("ALL")
-                    ).pack(side=tk.LEFT, padx=15)
-
-                    tk.Button(
-                        btn_frame,
-                        text="Abbrechen",
-                        font=("Arial", 10),
-                        command=lambda: set_res("CANCEL")
-                    ).pack(side=tk.RIGHT, padx=15)
-
-                    text_frame = tk.Frame(dlg)
-                    text_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=15)
-
-                    scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
-                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-                    txt_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Arial", 10), yscrollcommand=scrollbar.set, bg="#fafafa", padx=10, pady=10)
-                    txt_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-                    scrollbar.config(command=txt_widget.yview)
-
-                    txt_widget.insert(tk.END, msg)
-                    txt_widget.config(state=tk.DISABLED)
-
-                    app.root.wait_window(dlg)
-                    return result.get()
-
-                choice = custom_prompt()
-                if choice == "CANCEL" or choice == "":
-                    return
-                apply_mode = choice
-        
-        ##########ENDE
-
-
-
-#        apply_mode = "ALL"
-#        
-#        if not current_path:
-#            titel = "Globale Einstellungen speichern"
-#            text = "Möchtest du diese Werte direkt in die System-Konfiguration schreiben?\n\n▶ Sie gelten ab sofort als Standard für alle NEUEN Matches.\n\nDas Labor wird danach geschlossen."
-#            if not messagebox.askyesno(titel, text): return
-#            
-#        elif os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
-#            titel = "Live-System aktualisieren"
-#            text = "Möchtest du diese Einstellungen an das laufende System am Schießstand senden?\n\n▶ Das aktuelle Match wird sofort damit fortgesetzt.\n▶ Das Labor wird danach geschlossen."
-#            if not messagebox.askyesno(titel, text): return
-#            
-#        else:
-#            if changed_items:
-#                titel = "Intelligentes Speichern (Smart-Save)"
-#                max_len = 99
-#                changes_text = "\n".join([f"• [{sec}] {k}: {o_v} ➔ {c_v}" if o_v is not None else f"• [{sec}] {k}: {c_v}" for sec, k, o_v, c_v in changed_items[:max_len]])
-#                if len(changed_items) > max_len:
-#                    changes_text += f"\n... und {len(changed_items) - max_len} weitere."
-#                    
-#                msg = (
-#                    f"Du betrachtest gerade ein historisches Match-Paket.\n"
-#                    f"Folgende {len(changed_items)} Parameter hast du im Labor verändert:\n\n"
-#                    f"{changes_text}\n\n"
-#                    "Wie möchtest du speichern?\n\n"
-#                    "[ NUR GEÄNDERTE ] = Überträgt nur die rot markierten Werte in dein Live-System.\n"
-#                    "[ ALLES ÜBERSCHREIBEN ] = Macht diese historische Config zum neuen globalen Standard."
-#                )
-#                
-#                def custom_prompt():
-#                    result = tk.StringVar(value="")
-#                    dlg = tk.Toplevel(app.root)
-#                    dlg.title(titel)
-#                    sf = app.root.winfo_fpixels('1i') / 96.0
-#                    w, h = int(560 * sf), int(420 * sf)
-#                    dlg.geometry(f"{w}x{h}")
-#                    dlg.attributes('-topmost', True)
-#                    dlg.focus_force()
-#                    
-#                    btn_frame = tk.Frame(dlg, pady=12, bg="#f0f0f0")
-#                    btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
-#                    
-#                    def set_res(val):
-#                        result.set(val)
-#                        dlg.destroy()
-#                        
-#                    tk.Button(btn_frame, text="Nur Geänderte", bg="#27ae60", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("CHANGED")).pack(side=tk.LEFT, padx=15)
-#                    tk.Button(btn_frame, text="Alles Überschreiben", bg="#e74c3c", fg="white", font=("Arial", 10, "bold"), command=lambda: set_res("ALL")).pack(side=tk.LEFT, padx=15)
-#                    tk.Button(btn_frame, text="Abbrechen", font=("Arial", 10), command=lambda: set_res("CANCEL")).pack(side=tk.RIGHT, padx=15)
-#                    
-#                    text_frame = tk.Frame(dlg)
-#                    text_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=15)
-#                    
-#                    scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
-#                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-#                    
-#                    txt_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Arial", 10), yscrollcommand=scrollbar.set, bg="#fafafa", padx=10, pady=10)
-#                    txt_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-#                    scrollbar.config(command=txt_widget.yview)
-#                    
-#                    txt_widget.insert(tk.END, msg)
-#                    txt_widget.config(state=tk.DISABLED) 
-#                    
-#                    app.root.wait_window(dlg)
-#                    return result.get()
-#                
-#                choice = custom_prompt()
-#                if choice == "CANCEL" or choice == "":
-#                    return
-#                apply_mode = choice
-#                
-#            else:
-#                titel = "Keine Änderungen erkannt"
-#                text = (
-#                    "Du hast im Labor keine Parameter verändert (keine roten Markierungen).\n\n"
-#                    "Möchtest du die historische Config dieses ZIP-Paketes trotzdem zum neuen globalen Standard machen (Alles überschreiben)?"
-#                )
-#                if not messagebox.askyesno(titel, text): return
-#                apply_mode = "ALL"
-#
+    def apply_to_live(self, app):
+        if not getattr(app, 'package_data', None) or not app.package_data.get('config'):
+            messagebox.showwarning("Fehler", "Es ist keine Konfiguration geladen!")
+            return
 
         d_config = app.package_data['config']
         if d_config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False):
-            disable_export = messagebox.askyesno(
+            if messagebox.askyesno(
                 "Performance Warnung",
                 "⚠️ Der Parameter 'detail_export_aktiv' ist aktuell EINGESCHALTET.\n\n"
                 "Dies verlangsamt die Maschine am echten Schießstand erheblich!\n\n"
                 "Möchtest du den Parameter vor dem Speichern automatisch deaktivieren?"
-            )
-            if disable_export:
+            ):
                 d_config.set('Erkennung', 'detail_export_aktiv', 'no')
-                try:
-                    for key, tk_var in app.registered_sliders.items():
-                        if key == 'detail_export_aktiv':
-                            tk_var.set(False)
-                except Exception:
-                    pass
+                if 'detail_export_aktiv' in app.registered_sliders:
+                    app.registered_sliders['detail_export_aktiv'].set(False)
                 app.print_log("SYSTEM", "ℹ️ 'detail_export_aktiv' wurde für das Live-System deaktiviert.")
-            
+
+        current_path = getattr(app, 'current_zip_path', '')
+        is_live_bridge = bool(current_path and os.path.basename(current_path) == "Live_Tuning_Bridge.zip")
+        disk_config = self.dm.read_config_readonly()
+
+        # Zwei-Ebenen-Abgleich: Aktiv im Labor geändert vs. weitere Unterschiede zur lokalen config.ini
+        labor_changed_items = []
+        other_disk_diffs = []
+        for sec, key, disk_val, curr_val in self._diff_configs(d_config, disk_config):
+            orig_val = app.get_orig_config_value(sec, key, fallback=None)
+            changed_in_labor = (orig_val is None) or app.is_config_value_changed(sec, key, curr_val)
+            if changed_in_labor:
+                labor_changed_items.append((sec, key, disk_val, curr_val))
+            else:
+                other_disk_diffs.append((sec, key, disk_val, curr_val))
+
+        if not labor_changed_items and not other_disk_diffs:
+            if not messagebox.askyesno(
+                "Keine Unterschiede erkannt",
+                "Die Konfiguration im Labor ist bereits zu 100 % identisch mit deiner lokalen config.ini.\n\n"
+                "Möchtest du sie trotzdem erneut speichern?"
+            ):
+                return
+            selected_items = [
+                (sec, key, None, str(val).strip())
+                for sec in d_config.sections()
+                for key, val in d_config.items(sec)
+            ]
+        else:
+            if is_live_bridge:
+                titel = "Live-System aktualisieren"
+                intro = "Wähle aus, welche Änderungen an das laufende System am Schießstand gesendet werden sollen.\nDas Labor wird danach geschlossen."
+            elif not current_path:
+                titel = "Globale Einstellungen speichern"
+                intro = "Wähle aus, welche Werte in deine lokale config.ini geschrieben werden sollen.\nDas Labor wird danach geschlossen."
+            else:
+                titel = "Intelligentes Speichern (Smart-Save)"
+                intro = "Du betrachtest ein historisches Match-Paket. Hake an, welche Werte in deine lokale config.ini übernommen werden sollen:"
+
+            # Bei historischem ZIP sind fremde Abweichungen standardmäßig abgewählt (außer im Labor wurde nichts geändert)
+            other_default = (not labor_changed_items) or is_live_bridge or (not current_path)
+            groups = [
+                ("🔴 Im Labor geändert", labor_changed_items, True, "#c0392b"),
+                ("🟠 Weitere Abweichungen zur lokalen config.ini", other_disk_diffs, other_default, "#d35400"),
+            ]
+            selected_items = self._show_config_diff_dialog(
+                app, title=titel, intro_text=intro, groups=groups,
+                confirm_label="In config.ini speichern", confirm_bg="#27ae60"
+            )
+            if not selected_items:
+                return
+
         try:
-            current_path = getattr(app, 'current_zip_path', '')
             export_dir = os.path.join(os.getcwd(), "labor_export")
             os.makedirs(export_dir, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1233,53 +1228,25 @@ class LaborContext:
                 backup_vorher_path = os.path.join(export_dir, f"{safe_basename}_Vorher_{timestamp}.zip")
                 shutil.copy2(current_path, backup_vorher_path)
 
-            config_ram = app.package_data.get('config')
             updates = {}
-            if config_ram:
-                if apply_mode == "CHANGED":
-                    disk_config_ram = self.dm.load_or_create_config()
-                    for sec, key, _, curr_val in labor_changed_items:
-                        val_actual = config_ram.get(sec, key, fallback=curr_val)
-                        if not disk_config_ram.has_section(sec):
-                            disk_config_ram.add_section(sec)
-                        disk_config_ram.set(sec, key, str(val_actual))
-                        
-                        if sec not in updates:
-                            updates[sec] = {}
-                        updates[sec][key] = str(val_actual)
-                    
-                    string_io = io.StringIO()
-                    disk_config_ram.write(string_io)
-                    new_ini_str = string_io.getvalue()
-                    
-                else:
-                    string_io = io.StringIO()
-                    config_ram.write(string_io)
-                    new_ini_str = string_io.getvalue()
-                    
-                    for section in config_ram.sections():
-                        updates[section] = {}
-                        for key, val in config_ram.items(section):
-                            updates[section][key] = str(val)
-            else:
-                new_ini_str = None
- 
+            for sec, key, _, new_val in selected_items:
+                updates.setdefault(sec, {})[key] = str(new_val)
             self.dm.update_ini_file_bulk(updates)
 
-            if current_path and os.path.basename(current_path) == "Live_Tuning_Bridge.zip":
-                
-                d_config = app.package_data['config']  
+            if is_live_bridge:
+                # Frisch gespeicherte Config ziehen, damit abgewählte Punkte auch im Handover ignoriert bleiben
+                live_cfg = self.dm.load_or_create_config()
                 d_dm = DummyDateiManager(app)
-                d_sm = StateManager(d_config, d_dm)
-                detector = TargetDetector(d_config, d_dm, d_sm, lambda side, text, show_gui=False: None)
+                d_sm = StateManager(live_cfg, d_dm)
+                detector = TargetDetector(live_cfg, d_dm, d_sm, lambda side, text, show_gui=False: None)
 
-                self._inject_historical_data(d_sm, app.original_match_data)  # <--- HIER ERGÄNZEN
+                self._inject_historical_data(d_sm, app.original_match_data)
 
                 for s in ['left', 'right']:
                     state = d_sm.state_left if s == 'left' else d_sm.state_right
-                    if not state: 
+                    if not state:
                         continue
-                        
+
                     ref_name = next((f for f in app.all_files if f"referenz_{s}" in f), None)
                     if ref_name:
                         detector.set_reference_image(app.get_img(ref_name), s)
@@ -1288,16 +1255,14 @@ class LaborContext:
                             center_key = 'center_l' if s == 'left' else 'center_r'
                             if meta.get(center_key):
                                 d_sm.set_nullpunkt(s, meta[center_key][0], meta[center_key][1])
-                    
+
                     startmask_name = next((f for f in app.all_files if f"cumulative_startmask_{s}" in f), None)
                     if startmask_name:
-                        startmask_gray = cv2.cvtColor(app.get_img(startmask_name), cv2.COLOR_BGR2GRAY)
-                        state.cumulative_mask = startmask_gray
+                        state.cumulative_mask = cv2.cvtColor(app.get_img(startmask_name), cv2.COLOR_BGR2GRAY)
 
                 for orig_name in app.orig_files:
                     s = 'left' if 'left' in orig_name else 'right'
-                    temp_state = d_sm.state_left if s == 'left' else d_sm.state_right
-                    if not temp_state: 
+                    if (d_sm.state_left if s == 'left' else d_sm.state_right) is None:
                         continue
                     detector.detect_new_shot(app.get_img(orig_name), s)
 
@@ -1306,7 +1271,7 @@ class LaborContext:
 
                 if hasattr(self.dm, 'flush_image_queue'):
                     self.dm.flush_image_queue()
-                    
+
                 new_match_data = {
                     "metadata": app.original_match_data.get("metadata", {}).copy(),
                     "timeline": []
@@ -1316,24 +1281,14 @@ class LaborContext:
                 new_match_data["metadata"]["treffer_links"] = len(shots_l)
                 new_match_data["metadata"]["treffer_rechts"] = len(shots_r)
                 new_match_data["metadata"]["gesamtpunkte"] = len(d_sm.shots)
-                
-                # ---> ELA FIX: Historische Schüsse und aktuelle Schüsse für den Export vereinen! <---
-                all_shots_to_export = []
-                for s in d_sm.shots:
-                    s_copy = dict(s)
-                    s_copy['is_historical'] = False
-                    all_shots_to_export.append(s_copy)
-                    
-                for s in getattr(d_sm, 'historical_shots', []):
-                    s_copy = dict(s)
-                    s_copy['is_historical'] = True
-                    all_shots_to_export.append(s_copy)
+
+                all_shots_to_export = [dict(s, is_historical=False) for s in d_sm.shots]
+                all_shots_to_export += [dict(s, is_historical=True) for s in getattr(d_sm, 'historical_shots', [])]
 
                 for s in all_shots_to_export:
-                    side_char = "l" if s['side'] == 'left' else "r"
                     new_match_data["timeline"].append({
                         "t": float(len(new_match_data["timeline"]) + 1.0),
-                        "s": side_char,
+                        "s": "l" if s['side'] == 'left' else "r",
                         "x": round(float(s['pos'][0]), 4),
                         "y": round(float(s['pos'][1]), 4),
                         "a": round(float(s.get('area', 0.0)), 1),
@@ -1345,26 +1300,21 @@ class LaborContext:
                         "edited": False,
                         "is_historical": bool(s.get('is_historical', False))
                     })
-                
+
                 backup_nachher_path = os.path.join(export_dir, f"{safe_basename}_Nachher_{timestamp}.zip")
                 self.dm.export_match_package(
-                    filepath=backup_nachher_path,
-                    match_data=new_match_data,
-                    source_folder=self.dm.DEBUG_FOLDER,
-                    apply_diet_filter=False 
+                    filepath=backup_nachher_path, match_data=new_match_data,
+                    source_folder=self.dm.DEBUG_FOLDER, apply_diet_filter=False
                 )
-
                 handover_path = os.path.join(export_dir, "Live_Tuning_Handover.zip")
                 self.dm.export_match_package(
-                    filepath=handover_path,
-                    match_data=new_match_data,
-                    source_folder=self.dm.DEBUG_FOLDER,
-                    apply_diet_filter=False 
+                    filepath=handover_path, match_data=new_match_data,
+                    source_folder=self.dm.DEBUG_FOLDER, apply_diet_filter=False
                 )
                 app.print_log("SYSTEM", "Handover-Paket und Backups erstellt.")
 
             app.print_log("SYSTEM", "Schließe Labor...")
-            app.root.destroy() 
+            app.root.destroy()
 
         except Exception as e:
             import traceback

@@ -54,12 +54,15 @@ class DateiManager:
         header_msg = f"=== DIGITALE TREFFERANZEIGE LOG - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ==="
         self.log_buffer.append(header_msg)
 
-    def read_config_readonly(self):
-        """Liest die lokale config.ini rein lesend (ohne Auto-Patches oder Datei-Erstellung)."""
+    def read_config_readonly(self, filepath=None, apply_legacy=False):
+        """Liest eine .ini-Datei rein lesend über AuditedConfigParser (ohne Datei-Änderungen)."""
+        target = filepath if filepath else self.CONFIG_FILE
         config = AuditedConfigParser(log_callback=None)
         config.optionxform = str
-        if os.path.exists(self.CONFIG_FILE):
-            config.read(self.CONFIG_FILE, encoding='utf-8')
+        if target and os.path.exists(target):
+            config.read(target, encoding='utf-8')
+            if apply_legacy:
+                config.apply_legacy_mapping()
         return config
 
     def write_log(self, log_msg):
@@ -176,25 +179,25 @@ class DateiManager:
         self.write_log(f"SYSTEM: 💾 config.ini Update: [{target_section}] {target_key} = {new_value}")
 
 
-    def update_ini_file_bulk(self, updates_dict):
+    def update_ini_file_bulk(self, updates_dict, target_file=None, make_backup=True):
         """
-        Aktualisiert die physische config.ini aus einem Dictionary, 
-        erhält alle Kommentare und erstellt ein Backup.
-        Fügt fehlende Keys sicher in die zugehörige Sektion ein!
+        Aktualisiert eine physische .ini-Datei aus einem Dictionary,
+        erhält alle Kommentare und erstellt optional ein Backup.
         """
-        if not os.path.exists(self.CONFIG_FILE):
+        ini_path = target_file if target_file else self.CONFIG_FILE
+        if not os.path.exists(ini_path):
             return False
 
-        # Backup erstellen
-        import shutil
-        backup_file = self.CONFIG_FILE.replace('.ini', '_backup.ini')
-        shutil.copy2(self.CONFIG_FILE, backup_file)
+        if make_backup:
+            import shutil
+            backup_file = ini_path.replace('.ini', '_backup.ini')
+            shutil.copy2(ini_path, backup_file)
 
-        with open(self.CONFIG_FILE, 'r', encoding='utf-8') as f:
+        with open(ini_path, 'r', encoding='utf-8') as f:
             lines = f.readlines()
 
-        # Zeile für Zeile durchgehen und Werte austauschen
-        for section, keys in updates_dict.items():
+        for section, keys_orig in updates_dict.items():
+            keys = dict(keys_orig)
             in_target_section = False
             section_found = False
             insert_idx = -1
@@ -236,11 +239,29 @@ class DateiManager:
                     for k, v in keys.items():
                         lines.append(f"{k} = {v}\n")
 
-        with open(self.CONFIG_FILE, 'w', encoding='utf-8') as f:
+        with open(ini_path, 'w', encoding='utf-8') as f:
             f.writelines(lines)
-            
-        self.write_log("SYSTEM: 💾 config.ini (Bulk-Update) erfolgreich gespeichert. Backup erstellt.")
+
+        self.write_log(f"SYSTEM: 💾 {os.path.basename(ini_path)} (Bulk-Update) erfolgreich gespeichert.")
         return True
+
+    def export_config_ini(self, filepath, config_ram):
+        """Sichert config_ram als vollwertige .ini-Datei inkl. aller Kommentare aus der lokalen Vorlage."""
+        import shutil
+        same_as_active = (
+            os.path.exists(self.CONFIG_FILE)
+            and os.path.abspath(filepath) == os.path.abspath(self.CONFIG_FILE)
+        )
+        if not same_as_active:
+            if not os.path.exists(self.CONFIG_FILE):
+                self.load_or_create_config()
+            shutil.copy2(self.CONFIG_FILE, filepath)
+
+        updates = {
+            sec: {k: str(v).strip() for k, v in config_ram.items(sec)}
+            for sec in config_ram.sections()
+        }
+        return self.update_ini_file_bulk(updates, target_file=filepath, make_backup=same_as_active)
 
     def load_or_create_config(self):
         """Lädt die Konfiguration, erstellt sie neu oder führt Patches aus."""
