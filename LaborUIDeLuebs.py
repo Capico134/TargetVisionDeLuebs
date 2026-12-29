@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox
 from HandbuchDeLuebs import PARAMETER_LEXIKON
@@ -304,11 +305,12 @@ class LaborUIBuilder:
             if os.path.isdir(cfg_dir):
                 try:
                     with os.scandir(cfg_dir) as it:
-                        ini_files = [
-                            entry.name for entry in it
-                            if entry.is_file() and entry.name.lower().endswith(".ini")
-                        ]
-                    ini_files.sort(key=str.lower)
+                        for entry in it:
+                            if entry.is_file() and entry.name.lower().endswith(".ini"):
+                                mtime = entry.stat().st_mtime
+                                ini_files.append((mtime, entry.name))
+                    # Neueste zuerst; bei gleichem Zeitstempel alphabetisch
+                    ini_files.sort(key=lambda x: (-x[0], x[1].lower()))
                 except OSError:
                     ini_files = []
 
@@ -317,11 +319,13 @@ class LaborUIBuilder:
                 return
 
             max_items = 25
-            for fname in ini_files[:max_items]:
+            for mtime, fname in ini_files[:max_items]:
                 full_path = os.path.abspath(os.path.join(cfg_dir, fname))
                 display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
+                date_str = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
                 cfg_menu.add_command(
-                    label=f"   {display_name}",
+                    #label=f"   {display_name}  ({date_str})",
+                    label=f"   {display_name}", accelerator=f"({date_str})",
                     command=lambda p=full_path: self.app.load_config_ini(p)
                 )
 
