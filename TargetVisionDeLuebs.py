@@ -85,6 +85,7 @@ class TargetTracker:
         
         self.trigger_reset_left = False
         self.trigger_reset_right = False
+        self.manual_reset_pending = {'left': False, 'right': False}
         self.trigger_edit_left = False
         self.trigger_edit_right = False
         self.trigger_exit = False
@@ -283,6 +284,7 @@ class TargetTracker:
 
         forced = getattr(self, 'forced_relay_ref_side', None)
         if forced in ('left', 'right'):
+            self.manual_reset_pending[forced] = False
             self.forced_relay_ref_side = None
             clean_f = clean_l if forced == 'left' else clean_r
             self._activate_reference(
@@ -692,10 +694,14 @@ class TargetTracker:
             state._startup_moving = False
 
             clean_ref = self._get_stacked_frame(state.side, frame)
-            self._activate_reference(
-                state.side, clean_ref,
-                "✅ Referenz aktiv - falsche Scheibe? 'Reset' klicken!"
+            was_manual = self.manual_reset_pending.get(state.side, False)
+            self.manual_reset_pending[state.side] = False
+            ref_msg = (
+                f"✅ Referenz aktiv ({state.side.upper()}): Manuell über Reset übernommen!"
+                if was_manual
+                else "✅ Referenz aktiv - falsche Scheibe? 'Reset' klicken!"
             )
+            self._activate_reference(state.side, clean_ref, ref_msg)
             self.log(state.side, "-" * 60)
             return
 
@@ -727,18 +733,11 @@ class TargetTracker:
                 shot_found, frame_valid = self.detector.check_background_and_evaluate(frame, state)
                 self._handle_eval_result(state.side, frame, shot_found, frame_valid, gentle_view_switch=True)
 
-    def apply_handover(self, zip_path):
-        package = self.dm.import_match_package(zip_path)
-        if not package: return
-        
-        # 1. Wir laden den NEUEN Parser aus dem Labor-Paket
-        new_config = package['config']
-        
-        # 2. Wir definieren alle "tiefen" Systemeinstellungen, die einen Neustart erzwingen
-        reboot_required = False
-        reboot_triggers = []
-        
-        check_keys = [
+    def _check_disk_config_for_reboot(self):
+        """Vergleicht die aktuelle config.ini auf der Platte mit dem RAM-Stand auf Neustart-Parameter."""
+        disk_config = self.dm.read_config_readonly()
+
+        reboot_keys = [
             ('Kameras', 'nutze_kamera_links'),
             ('Kameras', 'nutze_kamera_rechts'),
             ('Kameras', 'cam_left_index'),
@@ -747,63 +746,79 @@ class TargetTracker:
             ('Kameras', 'cam_height_links'),
             ('Kameras', 'cam_width_rechts'),
             ('Kameras', 'cam_height_rechts'),
+            ('Kameras', 'kamera_backend'),
+            ('Kameras', 'kamera_codec'),
+            ('Kameras', 'kamera_init_modus'),
+            ('Timing', 'kamera_bildrate'),
             ('Anzeige', 'vollbild'),
-            ('Timing', 'fps_limit')
-            #('Crop_Links', 'cut_top'), ('Crop_Links', 'cut_bottom'), ('Crop_Links', 'cut_left'), ('Crop_Links', 'cut_right'),
-            #('Crop_Rechts', 'cut_top'), ('Crop_Rechts', 'cut_bottom'), ('Crop_Rechts', 'cut_left'), ('Crop_Rechts', 'cut_right')
+            ('Anzeige', 'live_stream'),
+            ('Anzeige', 'live_stream_port'),
+            ('Anzeige', 'live_stream_fps'),
         ]
-        
-        # 3. Wir vergleichen die NEUEN Werte mit den ALTEN Werten, die aktuell im System ticken
-        for section, key in check_keys:
-            # Sicherheitscheck: Falls eine Sektion in der alten Config fehlen sollte
-            if not self.config.has_section(section):
-                self.config.add_section(section)
-            if not new_config.has_section(section):
-                new_config.add_section(section)
-                
-            old_val = self.config.get(section, key, fallback=None)
-            new_val = new_config.get(section, key, fallback=None)
-            
-            if str(old_val).strip() != str(new_val).strip():
-                reboot_required = True
+
+        bool_true = ('1', 'true', 'yes', 'on')
+        bool_false = ('0', 'false', 'no', 'off')
+
+        def _differs(a, b):
+            sa = str(a or '').strip().strip('\'"').strip()
+            sb = str(b or '').strip().strip('\'"').strip()
+            la, lb = sa.lower(), sb.lower()
+            if (la in bool_true or la in bool_false) and (lb in bool_true or lb in bool_false):
+                return (la in bool_true) != (lb in bool_true)
+            return sa != sb
+
+        reboot_triggers = []
+        for section, key in reboot_keys:
+            old_val = self.config.get(section, key, fallback=None) if self.config.has_option(section, key) else None
+            new_val = disk_config.get(section, key, fallback=None) if disk_config.has_option(section, key) else None
+            if _differs(old_val, new_val):
                 reboot_triggers.append(f"[{section}] {key}")
-        
-        # 4. Wenn eine Kern-Einstellung geändert wurde -> Notbremse!
-        if reboot_required:
-            trigger_list = "\n".join([f"• {t}" for t in reboot_triggers])
-            self.log("SYSTEM", f"⚠️ Tiefe System-Änderungen erkannt. Neustart erforderlich!", True)
-            self.dm.flush_image_queue()
-            
-            msg = (
-                "Du hast im Labor tiefe Systemeinstellungen geändert:\n\n"
-                f"{trigger_list}\n\n"
-                "Das System wird nun sicher beendet, um die Hardware-Verbindung "
-                "und die Bild-Puffer sauber neu aufzubauen.\n"
-                "Bitte starte TargetVision danach einfach neu!"
-            )
-            messagebox.showinfo("Neustart erforderlich", msg)
-            self.trigger_exit = True
+
+        if not reboot_triggers:
+            return False
+
+        trigger_list = "\n".join(f"• {t}" for t in reboot_triggers)
+        self.log("SYSTEM", "⚠️ Tiefe System-Änderungen erkannt. Neustart erforderlich!", True)
+        self.dm.flush_image_queue()
+
+        msg = (
+            "Du hast im Labor tiefe Systemeinstellungen geändert:\n\n"
+            f"{trigger_list}\n\n"
+            "TargetVision wird nun sicher beendet, um die Hardware-Verbindung "
+            "und die Bild-Puffer sauber neu aufzubauen.\n"
+            "Bitte starte TargetVision danach einfach neu!"
+        )
+        temp_root = tk.Tk()
+        temp_root.withdraw()
+        temp_root.attributes('-topmost', True)
+        messagebox.showinfo("Neustart erforderlich", msg, master=temp_root)
+        temp_root.destroy()
+
+        self.trigger_exit = True
+        return True
+    
+    def apply_handover(self, zip_path):
+        package = self.dm.import_match_package(zip_path)
+        if not package:
             return
-            
-        # 5. Ab hier: Es wurden nur weiche Parameter (Filter, Toleranzen) ODER Live-Hardware-Befehle geändert!
-        # Wir laden die neue Config nun offiziell in das Hauptsystem.
+
+        if self._check_disk_config_for_reboot():
+            return
+
         self.config.read(self.dm.CONFIG_FILE, encoding='utf-8')
 
-        # =====================================================================
-        # ---> Belichtung live auf die laufenden Kameras anwenden! <---
-        # =====================================================================
         if self.nutze_kamera_links and self.cap_left:
             belichtung_l = self.config.get('Kameras', 'belichtung_links', fallback='Standard')
             self.cap_left.set_exposure(belichtung_l, self.is_windows)
-                
         if self.nutze_kamera_rechts and self.cap_right:
             belichtung_r = self.config.get('Kameras', 'belichtung_rechts', fallback='Standard')
             self.cap_right.set_exposure(belichtung_r, self.is_windows)
-        # =====================================================================
-        
-        # Weiche Variablen im laufenden Betrieb updaten
+
+            
         self.refresh_gui_settings_from_config()
+        self.sm.refresh_settings_from_config()
         self.detector.refresh_settings_from_config()
+
 
         if self.detector.ref_left is not None:
             self.calib_feedback_left = self.detector.ninja_kalibrierungs_check(self.detector.ref_left, 'left')
@@ -867,7 +882,12 @@ class TargetTracker:
             self.sm.state_left.still_counter = 0
             self.still_buffers['left'].clear()
             self.still_buffers['right'].clear()
-
+        
+        if side in ('left', 'all'):
+            self.manual_reset_pending['left'] = True
+        if side in ('right', 'all'):
+            self.manual_reset_pending['right'] = True
+        
         self.log(side, "🔄 MANUELLER RESET: Zoom beendet – warte auf stabiles Bild für neue Referenz...", True)
         self.log(side, "-" * 60)  # <--- BLEIBT SO
 
@@ -1466,7 +1486,17 @@ class TargetTracker:
                         proc = subprocess.Popen(["python", "LaborDeLuebs.py"])
                         while proc.poll() is None:
                             cv2.waitKey(100)
-                            
+                        
+                        if self._check_disk_config_for_reboot():
+                            self.labor_is_opening = False
+                            return
+
+                        # Weiche Änderungen (z.B. Hintergrundfarbe, Crop, Scheibe) direkt live übernehmen
+                        self.config.read(self.dm.CONFIG_FILE, encoding='utf-8')
+                        self.refresh_gui_settings_from_config()
+                        self.sm.refresh_settings_from_config()
+                        self.detector.refresh_settings_from_config()
+                        
                         if self.vollbild:
                             cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
                             
@@ -1479,10 +1509,27 @@ class TargetTracker:
                     
                     self.show_pause_screen("Labor & Einstellungen geöffnet")
                     
-                    if self.nutze_kamera_links and self.last_frame_l is not None:
-                        self.dm.save_debug_image("ZZZ_Live_Snapshot_left_orig", self.last_frame_l)
-                    if self.nutze_kamera_rechts and self.last_frame_r is not None:
-                        self.dm.save_debug_image("ZZZ_Live_Snapshot_right_orig", self.last_frame_r)
+                    (live_l, _), (live_r, _) = self.read_frames()
+
+                    for side, use_cam, last_f, live_f, st in (
+                        ('left', self.nutze_kamera_links, self.last_frame_l, live_l, self.sm.state_left),
+                        ('right', self.nutze_kamera_rechts, self.last_frame_r, live_r, self.sm.state_right),
+                    ):
+                        if not use_cam:
+                            continue
+                        if last_f is not None:
+                            self.dm.save_debug_image(f"ZZZ_Live_Snapshot_{side}_orig", last_f)
+
+                        if live_f is not None:
+                            need_now = (
+                                last_f is None
+                                or live_f.shape != last_f.shape
+                                or (st is not None and (not st.target_present or st.is_moving))
+                                or float(cv2.absdiff(live_f, last_f).mean()) > 1.5
+                            )
+                            if need_now:
+                                #self.dm.save_debug_image(f"ZZZ_Live_Snapshot_now_{side}_orig", live_f)
+                                self.dm.save_debug_image(f"ZZZ_Live_Snapshot_z_now_{side}_orig", live_f)
                     
                     self.dm.flush_image_queue()
                     match_data = self.sm.get_match_data("Live-Tuning", "Live-Tuning")
@@ -1513,9 +1560,11 @@ class TargetTracker:
                             self.log("SYSTEM", "Labor-Handover gefunden! Lade Parameter...", True)
                             self.apply_handover(handover_path)
                             os.remove(handover_path)
-                            self.log("SYSTEM", "Live-System erfolgreich aktualisiert!", True)
+                            if not self.trigger_exit:
+                                self.log("SYSTEM", "Live-System erfolgreich aktualisiert!", True)
                         else:
-                            self.log("SYSTEM", "Labor ohne Übernahme geschlossen.", True)
+                            if not self._check_disk_config_for_reboot():
+                                self.log("SYSTEM", "Labor ohne Übernahme geschlossen.", True)
                             
                         self.dm.flush_image_queue() 
                         try:
