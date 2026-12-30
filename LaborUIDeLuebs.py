@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 from HandbuchDeLuebs import PARAMETER_LEXIKON
 
 # ==========================================
@@ -287,10 +287,57 @@ class LaborUIBuilder:
         #cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
         #cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
         cfg_menu = tk.Menu(btn_cfg_menu, tearoff=0, font=("Arial", 10))
+        rename_menu = tk.Menu(cfg_menu, tearoff=0, font=("Arial", 10))
         del_menu = tk.Menu(cfg_menu, tearoff=0, font=("Arial", 10))
         btn_cfg_menu.config(menu=cfg_menu)
         cfg_menu.add_command(label="📂 Config-Datei laden (.ini)...", command=self.app.load_config_ini)
         cfg_menu.add_command(label="💾 Config-Datei sichern unter (.ini)...", command=self.app.save_config_ini_as)
+
+        def rename_config_file(filepath, filename):
+            base_name = os.path.splitext(filename)[0]
+            new_input = simpledialog.askstring(
+                "Config-Datei umbenennen",
+                f"Neuer Name für '{filename}':\n(Endung .ini wird automatisch ergänzt)",
+                initialvalue=base_name,
+                parent=self.app.root
+            )
+            if new_input is None:
+                return
+
+            new_name = new_input.strip().rstrip(". ")
+            if not new_name:
+                messagebox.showwarning("Ungültiger Name", "Der Dateiname darf nicht leer sein.", parent=self.app.root)
+                return
+
+            invalid_chars = '<>:"/\\|?*'
+            if any(c in new_name or ord(c) < 32 for c in invalid_chars if c in new_name) or any(ord(c) < 32 for c in new_name):
+                messagebox.showwarning(
+                    "Ungültiger Name",
+                    f"Der Dateiname darf keines dieser Zeichen enthalten:\n{invalid_chars}",
+                    parent=self.app.root
+                )
+                return
+
+            if not new_name.lower().endswith(".ini"):
+                new_name += ".ini"
+
+            if new_name == filename:
+                return
+
+            new_path = os.path.join(os.path.dirname(filepath), new_name)
+            if os.path.exists(new_path) and new_name.lower() != filename.lower():
+                messagebox.showwarning(
+                    "Datei existiert bereits",
+                    f"Eine Datei mit dem Namen '{new_name}' existiert bereits.",
+                    parent=self.app.root
+                )
+                return
+
+            try:
+                os.rename(filepath, new_path)
+                self.app.print_log("SYSTEM", f"✏️ Config-Datei umbenannt: {filename} -> {new_name}")
+            except Exception as e:
+                messagebox.showerror("Fehler", f"Konnte Datei nicht umbenennen:\n{e}", parent=self.app.root)
 
         def delete_config_file(filepath, filename):
             if not messagebox.askyesno(
@@ -333,14 +380,25 @@ class LaborUIBuilder:
                 return
 
             max_items = 25
+            rename_menu.delete(0, tk.END)
+            del_menu.delete(0, tk.END)
+
             for mtime, fname in ini_files[:max_items]:
                 full_path = os.path.abspath(os.path.join(cfg_dir, fname))
                 display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
                 date_str = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
+
                 cfg_menu.add_command(
-                    #label=f"   {display_name}  ({date_str})",
                     label=f"   {display_name}", accelerator=f"({date_str})",
                     command=lambda p=full_path: self.app.load_config_ini(p)
+                )
+                rename_menu.add_command(
+                    label=display_name, accelerator=f"({date_str})",
+                    command=lambda p=full_path, n=fname: rename_config_file(p, n)
+                )
+                del_menu.add_command(
+                    label=display_name, accelerator=f"({date_str})",
+                    command=lambda p=full_path, n=fname: delete_config_file(p, n)
                 )
 
             if len(ini_files) > max_items:
@@ -348,20 +406,10 @@ class LaborUIBuilder:
                     label=f"   … und {len(ini_files) - max_items} weitere (über 'Laden...' öffnen)",
                     state=tk.DISABLED
                 )
-            
-            del_menu.delete(0, tk.END)
-            for mtime, fname in ini_files[:max_items]:
-                full_path = os.path.abspath(os.path.join(cfg_dir, fname))
-                display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
-                date_str = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
-                del_menu.add_command(
-                    label=display_name,
-                    accelerator=f"({date_str})",
-                    command=lambda p=full_path, n=fname: delete_config_file(p, n)
-                )
 
             cfg_menu.add_separator()
-            cfg_menu.add_cascade(label="🗑️ Datei löschen", menu=del_menu)    
+            cfg_menu.add_cascade(label="✏️ Datei umbenennen", menu=rename_menu)
+            cfg_menu.add_cascade(label="🗑️ Datei löschen", menu=del_menu)
 
         cfg_menu.config(postcommand=populate_cfg_menu)
         #ENDE EINSTELLUNGEN SPEICHER!!!!!!!!!!!!!!!!!!!!!

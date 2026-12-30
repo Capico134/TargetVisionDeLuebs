@@ -243,7 +243,15 @@ class TargetVisionRenderer:
         content_w = max(w_titel, score_col_offset + w_n_score, w_ges_lbl + 10 + w_ges_val)
         box_w = content_w + 5
 
-        box_x = max(start_x + 10, right_edge - box_w - 10)
+        #box_x = max(start_x + 10, right_edge - box_w - 10)
+        
+        ###BÜNDIG!!!###
+        # ELA: Wenn rechts neben diesem Bild nur noch grauer Fensterrand liegt, bis zum Fensterrand ausweichen
+        total_cam_right = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x)
+        hud_right_edge = combined_view.shape[1] if right_edge >= total_cam_right - 2 else right_edge
+        box_x = max(start_x + 10, hud_right_edge - box_w - 10)
+        
+        
         y_sum_line = start_y_hud + first_line_h + (len(display_shots_rev) - 1) * line_h + 10
         y_total = y_sum_line + 22
 

@@ -476,8 +476,45 @@ class KameraTestApp:
         self.on_close()
 
 def start_ui(master, labor_app=None):
-    KameraTestApp(master, labor_app)
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    transit_dir = os.path.abspath(os.path.join(base_dir, '..', 'labor_export'))
+    live_flag = os.path.join(transit_dir, 'live_paused_for_labor.flag')
+    exit_flag = os.path.join(transit_dir, 'request_live_exit.flag')
 
+    if os.path.exists(live_flag):
+        ok = messagebox.askokcancel(
+            "Live-System beenden",
+            "Das Live-System läuft noch im Hintergrund und belegt die USB-Kameras.\n\n"
+            "Soll das Live-System jetzt sauber geschlossen werden, um den Kamera-Härtetest zu starten?",
+            parent=master
+        )
+        if not ok:
+            return
+
+        with open(exit_flag, "w", encoding="utf-8") as f:
+            f.write("exit")
+
+        # Warten, bis cleanup() im Live-System die Kameras freigegeben und das Flag gelöscht hat
+        deadline = time.time() + 6.0
+        while os.path.exists(live_flag) and time.time() < deadline:
+            try:
+                master.update()
+            except Exception:
+                pass
+            time.sleep(0.1)
+
+        if os.path.exists(live_flag):
+            messagebox.showwarning(
+                "Hinweis",
+                "Das Live-System hat nicht rechtzeitig reagiert.\n"
+                "Bitte schließe es ggf. manuell, bevor du den Test startest.",
+                parent=master
+            )
+            return
+
+        time.sleep(0.3)  # Windows-Treiber kurz Zeit zum Freigeben lassen
+
+    KameraTestApp(master, labor_app)
 if __name__ == "__main__":
     print("=" * 80)
     print(" 🛠️ HINWEIS: Dieses Tool ist ein Plugin für das TargetVision Labor.")

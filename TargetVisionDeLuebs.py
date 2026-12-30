@@ -89,6 +89,9 @@ class TargetTracker:
         self.trigger_edit_left = False
         self.trigger_edit_right = False
         self.trigger_exit = False
+        
+        #VOLLBILD!!!!!!!
+        #self.pending_fullscreen_restore = False
         self.active_picker = None 
         
         if hasattr(self.config, 'healed_parameters') and self.config.healed_parameters:
@@ -445,7 +448,37 @@ class TargetTracker:
         # Wir warten einfach kurz, während die Kamera im Hintergrund weiter neue Bilder in den Puffer schiebt.
         # Ein echtes Leeren des Hardware-Puffers (cap.grab()) ist beim asynchronen Ansatz nicht mehr nötig.
         time.sleep(0.05)
+    
+    def _wait_for_labor(self, proc):
+        """Wartet auf das Labor; beendet das Live-System sauber, falls der Kamera-Härtetest es anfordert."""
+        os.makedirs("labor_export", exist_ok=True)
+        live_flag = os.path.join("labor_export", "live_paused_for_labor.flag")
+        exit_flag = os.path.join("labor_export", "request_live_exit.flag")
 
+        if os.path.exists(exit_flag):
+            try:
+                os.remove(exit_flag)
+            except OSError:
+                pass
+        with open(live_flag, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+
+        try:
+            while proc.poll() is None:
+                if os.path.exists(exit_flag):
+                    self.log("SYSTEM", "🎥 Kamera-Härtetest gestartet -> Beende Live-System sauber...", True)
+                    self.trigger_exit = True
+                    return True
+                cv2.waitKey(100)
+            return False
+        finally:
+            # Bei normaler Rückkehr Flag sofort löschen; bei trigger_exit löscht cleanup() es NACH cap.stop()
+            if not self.trigger_exit and os.path.exists(live_flag):
+                try:
+                    os.remove(live_flag)
+                except OSError:
+                    pass
+    
     def cleanup(self):
         if hasattr(self, 'capture'):
             self.capture.cleanup()
@@ -457,6 +490,14 @@ class TargetTracker:
             self.cap_right.stop()
         cv2.destroyAllWindows()
         cv2.waitKey(1)  # <--- Zwingt Windows, das Schließen-Event sofort abzuarbeiten
+        for flag_name in ("live_paused_for_labor.flag", "request_live_exit.flag"):
+            fp = os.path.join("labor_export", flag_name)
+            if os.path.exists(fp):
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+
 
     def _play_splash_screen(self):
         """Zeichnet eine flüssige Animation (Pulsierend), bis die Kameras bereit sind."""
@@ -1484,8 +1525,9 @@ class TargetTracker:
                         self.show_pause_screen("Labor & Einstellungen geöffnet")
                             
                         proc = subprocess.Popen(["python", "LaborDeLuebs.py"])
-                        while proc.poll() is None:
-                            cv2.waitKey(100)
+                        if self._wait_for_labor(proc):
+                            self.labor_is_opening = False
+                            return
                         
                         if self._check_disk_config_for_reboot():
                             self.labor_is_opening = False
@@ -1548,8 +1590,9 @@ class TargetTracker:
                         self.log("SYSTEM", f"Labor gestartet. TargetVision pausiert!", True)
                         
                         proc = subprocess.Popen(["python", "LaborDeLuebs.py", zip_filepath])
-                        while proc.poll() is None:
-                            cv2.waitKey(100) 
+                        if self._wait_for_labor(proc):
+                            self.labor_is_opening = False
+                            return
                             
                         if self.vollbild:
                             cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
@@ -1959,9 +2002,16 @@ class TargetTracker:
             disp_l = self._resolve_display_frame('left', frame_l, now_calib, split_live_preview)
             disp_r = self._resolve_display_frame('right', frame_r, now_calib, split_live_preview)
 
+            
             self.last_rendered_frame = self.renderer.update_gui(disp_l, disp_r, blink_state)
             
-            # ---> ELA: Stream und Video-Recorder mit einem einzigen Aufruf füttern <---
+            #VOLLBILD!!!!!!!
+            #if self.pending_fullscreen_restore:
+            #    if self.vollbild and not self.trigger_exit:
+            #        cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+            #        cv2.waitKey(1)
+            #    self.pending_fullscreen_restore = False
+            ## ---> ELA: Stream und Video-Recorder mit einem einzigen Aufruf füttern <---
             self.capture.update_frames(
                 gui_frame=self.last_rendered_frame, 
                 raw_left=self.last_raw_frame_l, 
