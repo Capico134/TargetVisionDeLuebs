@@ -3,6 +3,7 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from HandbuchDeLuebs import PARAMETER_LEXIKON
+from LaborContextDeLuebs import LaborContext
 
 # ==========================================
 # TOOLTIP-KLASSE FÜR DIE GUI
@@ -352,14 +353,37 @@ class LaborUIBuilder:
             except Exception as e:
                 messagebox.showerror("Fehler", f"Konnte Datei nicht löschen:\n{e}")
 
+        cfg_parse_cache = {}  # filepath -> (mtime, ConfigParser)
+
+        def _configs_equal(saved_cfg, target_cfg):
+            # Einseitig: Alle in der gespeicherten .ini enthaltenen Werte müssen im Ziel übereinstimmen
+            # (bleibt dadurch abwärtskompatibel bei neuen Parametern nach Updates und konsistent mit load_config_ini)
+            return not LaborContext._diff_configs(saved_cfg, target_cfg)
+
+        #def _configs_equal(cfg_a, cfg_b):
+        #    return (
+        #        not LaborContext._diff_configs(cfg_a, cfg_b)
+        #        and not LaborContext._diff_configs(cfg_b, cfg_a)
+        #    )
+
         def populate_cfg_menu():
+            # Offene Eingaben in Entry-Feldern zuerst übernehmen
+            try:
+                self.app.root.focus_set()
+                self.app.root.update_idletasks()
+            except Exception:
+                pass
+
             # Alles ab Index 2 (hinter Laden / Sichern) frisch aufbauen
             last_idx = cfg_menu.index(tk.END)
             if last_idx is not None and last_idx >= 2:
                 cfg_menu.delete(2, tk.END)
 
             cfg_menu.add_separator()
-            cfg_menu.add_command(label="Gespeicherte config.ini-Dateien", state=tk.DISABLED)
+            cfg_menu.add_command(
+                label="Gespeicherte config.ini-Dateien  (🟢 Live | 🔵 Labor)",
+                state=tk.DISABLED
+            )
 
             cfg_dir = self.app.dm.CONFIGS_FOLDER
             ini_files = []
@@ -379,6 +403,13 @@ class LaborUIBuilder:
                 cfg_menu.add_command(label="   (noch keine Dateien vorhanden)", state=tk.DISABLED)
                 return
 
+            # Aktuelle Stände für den 100%-Abgleich einmalig holen
+            try:
+                live_cfg = self.app.dm.read_config_readonly()
+            except Exception:
+                live_cfg = None
+            labor_cfg = (getattr(self.app, 'package_data', None) or {}).get('config')
+
             max_items = 25
             rename_menu.delete(0, tk.END)
             del_menu.delete(0, tk.END)
@@ -388,10 +419,43 @@ class LaborUIBuilder:
                 display_name = fname if len(fname) <= 42 else f"{fname[:39]}..."
                 date_str = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
 
-                cfg_menu.add_command(
-                    label=f"   {display_name}", accelerator=f"({date_str})",
-                    command=lambda p=full_path: self.app.load_config_ini(p)
-                )
+                # Gespeicherte INI aus Cache holen oder frisch einlesen
+                cached = cfg_parse_cache.get(full_path)
+                if cached and cached[0] == mtime:
+                    saved_cfg = cached[1]
+                else:
+                    try:
+                        saved_cfg = self.app.dm.read_config_readonly(full_path, apply_legacy=True)
+                    except Exception:
+                        saved_cfg = None
+                    cfg_parse_cache[full_path] = (mtime, saved_cfg)
+
+                is_live = False
+                is_labor = False
+                if saved_cfg and saved_cfg.sections():
+                    if live_cfg and live_cfg.sections():
+                        is_live = _configs_equal(saved_cfg, live_cfg)
+                    if labor_cfg and labor_cfg.sections():
+                        is_labor = _configs_equal(saved_cfg, labor_cfg)
+
+                if is_live and is_labor:
+                    prefix, status_tag, fg_color = "✅ ", "[Live & Labor]  ", "#1e8449"
+                elif is_live:
+                    prefix, status_tag, fg_color = "🟢 ", "[Live aktiv]  ", "#27ae60"
+                elif is_labor:
+                    prefix, status_tag, fg_color = "🔵 ", "[Labor aktiv]  ", "#2980b9"
+                else:
+                    prefix, status_tag, fg_color = "   ", "", None
+
+                cmd_kwargs = {
+                    "label": f"{prefix}{display_name}",
+                    "accelerator": f"{status_tag}({date_str})",
+                    "command": lambda p=full_path: self.app.load_config_ini(p),
+                }
+                if fg_color:
+                    cmd_kwargs["foreground"] = fg_color
+
+                cfg_menu.add_command(**cmd_kwargs)
                 rename_menu.add_command(
                     label=display_name, accelerator=f"({date_str})",
                     command=lambda p=full_path, n=fname: rename_config_file(p, n)

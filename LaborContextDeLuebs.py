@@ -1109,7 +1109,13 @@ class LaborContext:
         }
 
         try:
-            self.dm.export_config_ini(save_path, app.package_data['config'], metadata=export_meta)
+            #self.dm.export_config_ini(save_path, app.package_data['config'], metadata=export_meta)
+            self.dm.export_config_ini(
+                save_path,
+                app.package_data['config'],
+                metadata=export_meta,
+                base_template_str=app.package_data.get('config_raw')
+            )
             app.print_log("SYSTEM", f"💾 Config-Datei gesichert (inkl. Kommentare & Metadaten): {os.path.basename(save_path)}")
             messagebox.showinfo("Gesichert", f"Konfiguration vollständig gesichert unter:\n{save_path}")
         except Exception as e:

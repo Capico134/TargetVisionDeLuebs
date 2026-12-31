@@ -249,7 +249,7 @@ class DateiManager:
     CONFIG_META_START = "# --- TargetVision Config-Sicherung ---"
     CONFIG_META_END = "# -------------------------------------"
 
-    def export_config_ini(self, filepath, config_ram, metadata=None):
+    def export_config_ini(self, filepath, config_ram, metadata=None, base_template_str=None):
         """Sichert config_ram als vollwertige .ini-Datei inkl. Kommentare und optionalem Metadaten-Kopf."""
         import shutil
         same_as_active = (
@@ -257,9 +257,13 @@ class DateiManager:
             and os.path.abspath(filepath) == os.path.abspath(self.CONFIG_FILE)
         )
         if not same_as_active:
-            if not os.path.exists(self.CONFIG_FILE):
-                self.load_or_create_config()
-            shutil.copy2(self.CONFIG_FILE, filepath)
+            if base_template_str is not None:
+                with open(filepath, 'w', encoding='utf-8') as f:
+                    f.write(base_template_str.replace('\r\n', '\n'))
+            else:
+                if not os.path.exists(self.CONFIG_FILE):
+                    self.load_or_create_config()
+                shutil.copy2(self.CONFIG_FILE, filepath)
 
         updates = {
             sec: {k: str(v).strip() for k, v in config_ram.items(sec)}
@@ -856,6 +860,7 @@ export_pfad = savegames/wmshot_export
                         parser.read_file(io.StringIO(config_str))
                         parser.apply_legacy_mapping()# ---> NEU: RAM-Übersetzung für alte ZIPs (Dateien bleiben unangetastet!) <---
                         result['config'] = parser
+                        result['config_raw'] = config_str
                     elif filename.lower().endswith(('.png', '.jpg', '.jpeg')):
                         file_bytes = np.frombuffer(zf.read(filename), np.uint8)
                         result['images'][filename] = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
