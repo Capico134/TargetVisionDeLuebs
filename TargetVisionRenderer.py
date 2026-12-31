@@ -340,7 +340,12 @@ class TargetVisionRenderer:
         view_side = getattr(self.tracker, 'active_view_side', 'left')
         return view_side if view_side in ('left', 'right') else 'left'
 
-    def draw_camera_overlay(self, view, side, start_x, frame_w, total_h, show_single_btn=False):
+    def _needs_two_lines(self, msg, frame_w, show_single_btn=False):
+        btn_reserve = 450 if show_single_btn else 340
+        (tw, _), _ = cv2.getTextSize(msg, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        return tw > (frame_w - btn_reserve) and len(msg) > 15
+
+    def draw_camera_overlay(self, view, side, start_x, frame_w, total_h, show_single_btn=False, bar_h=None):
         msg = self.msg_left if side == 'left' else self.msg_right
         
         font = cv2.FONT_HERSHEY_SIMPLEX
@@ -377,7 +382,8 @@ class TargetVisionRenderer:
                 is_two_lines = True
 
         # Dynamische Leisten-Höhe: 40px (1 Zeile) oder 65px (2 Zeilen) -> Springt direkt ins Auge!
-        bar_h = 65 if is_two_lines else 40
+        if bar_h is None:
+            bar_h = 65 if is_two_lines else 40
         cv2.rectangle(view, (start_x, total_h - bar_h), (start_x + frame_w, total_h), (30, 30, 30), -1)
         
         if is_two_lines:
@@ -576,22 +582,24 @@ class TargetVisionRenderer:
 
         if not frames_to_stack: return
 
-        max_h = max([f.shape[0] for f in frames_to_stack])
-        padded_frames = []
-        for f in frames_to_stack:
+        frame_sides = (['left'] if show_left else []) + (['right'] if show_right else [])
+        max_h = max(f.shape[0] for f in frames_to_stack)
+        self.side_norm_scales = {'left': 1.0, 'right': 1.0}
+        normalized_frames = []
+        for s_name, f in zip(frame_sides, frames_to_stack):
             h, w = f.shape[:2]
-            if h < max_h:
-                pad = np.zeros((max_h, w, 3), dtype=np.uint8)
-                pad[0:h, 0:w] = f
-                padded_frames.append(pad)
+            if h != max_h and h > 0:
+                norm_s = max_h / float(h)
+                new_w_f = max(1, int(round(w * norm_s)))
+                normalized_frames.append(cv2.resize(f, (new_w_f, max_h), interpolation=cv2.INTER_LINEAR))
+                self.side_norm_scales[s_name] = norm_s
             else:
-                padded_frames.append(f)
-                
-        combined_view = np.hstack(padded_frames)
+                normalized_frames.append(f)
+
+        combined_view = np.hstack(normalized_frames)
         orig_h, orig_w = combined_view.shape[:2]
-        
-        #self.w_left_displayed = frames_to_stack[0].shape[1] if self.tracker.nutze_kamera_links else 0
-        self.w_left_displayed = frames_to_stack[0].shape[1] if show_left else 0
+
+        self.w_left_displayed = normalized_frames[0].shape[1] if show_left else 0
         
         self.scale_x, self.scale_y = 1.0, 1.0
         try:
@@ -702,19 +710,27 @@ class TargetVisionRenderer:
             #lens_cx, lens_cy = c_set['lens_cx'], c_set['lens_cy']
             
             z, ox, oy = zoom_params[side]
+            ## ---> Dezent ein kleines gelbes Kreuz für die Linsen-Mitte einzeichnen (beim "Ringe" Modus) <---
+            #if self.show_all_rings:
+            #    lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
+            #    lens_draw_cy = int(round((lens_cy * z + oy) * self.scale_y))
+            #    cross_sz = 12
+            #    cv2.line(roi, (lens_draw_cx - cross_sz, lens_draw_cy), (lens_draw_cx + cross_sz, lens_draw_cy), (0, 255, 255), 1, cv2.LINE_AA)
+            #    cv2.line(roi, (lens_draw_cx, lens_draw_cy - cross_sz), (lens_draw_cx, lens_draw_cy + cross_sz), (0, 255, 255), 1, cv2.LINE_AA)
+            
+            norm_s = getattr(self, 'side_norm_scales', {}).get(side, 1.0)
+            s_scale_x = self.scale_x * norm_s
+            s_scale_y = self.scale_y * norm_s
+
             # ---> Dezent ein kleines gelbes Kreuz für die Linsen-Mitte einzeichnen (beim "Ringe" Modus) <---
             if self.show_all_rings:
-                lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
-                lens_draw_cy = int(round((lens_cy * z + oy) * self.scale_y))
+                lens_draw_cx = int(round((lens_cx * z + ox) * s_scale_x))
+                lens_draw_cy = int(round((lens_cy * z + oy) * s_scale_y))
                 cross_sz = 12
                 cv2.line(roi, (lens_draw_cx - cross_sz, lens_draw_cy), (lens_draw_cx + cross_sz, lens_draw_cy), (0, 255, 255), 1, cv2.LINE_AA)
                 cv2.line(roi, (lens_draw_cx, lens_draw_cy - cross_sz), (lens_draw_cx, lens_draw_cy + cross_sz), (0, 255, 255), 1, cv2.LINE_AA)
+
             # 1. SHOTS (TREFFER) ZEICHNEN
-            #coupled = bool(
-            #    getattr(self.tracker.sm, 'kamera_kopplung', False)
-            #    and self.tracker.nutze_kamera_links
-            #    and self.tracker.nutze_kamera_rechts
-            #)
             shots_to_draw = self.tracker.sm.shots if coupled else self.tracker.sm.get_shots_for_side(side)
 
             for idx, shot in enumerate(shots_to_draw):
@@ -743,28 +759,26 @@ class TargetVisionRenderer:
                     thickness=1 if is_foreign else 2, dashed=is_foreign,
                     text=id_str, text_color=text_color,
                     is_hit=True, zoom_params=zoom_params[side],
-                    scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                    scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                 )
             # 2. CALIBRATION FEEDBACK (Zentrum-Justierung & Referenz-Check)
             feedback = self.tracker.calib_feedback_left if side == 'left' else self.tracker.calib_feedback_right
             calib_dur = getattr(self.tracker, 'CALIB_FEEDBACK_DURATION', 6.0)
             
             if feedback and (current_time - feedback['time'] < calib_dur):
-            
-            #if feedback and (current_time - feedback['time'] < 15.0):
-                lens_draw_cx = int(round((lens_cx * z + ox) * self.scale_x))
-                lens_draw_cy = int(round((lens_cy * z + oy) * self.scale_y))
+                lens_draw_cx = int(round((lens_cx * z + ox) * s_scale_x))
+                lens_draw_cy = int(round((lens_cy * z + oy) * s_scale_y))
                 marker_color = (0, 255, 255)
                 cv2.drawMarker(roi, (lens_draw_cx, lens_draw_cy), marker_color, markerType=cv2.MARKER_CROSS, markerSize=25, thickness=1, line_type=cv2.LINE_AA)
     
-                draw_cx = int(round((feedback['cx'] * z + ox) * self.scale_x))
-                draw_cy = int(round((feedback['cy'] * z + oy) * self.scale_y))
+                draw_cx = int(round((feedback['cx'] * z + ox) * s_scale_x))
+                draw_cy = int(round((feedback['cy'] * z + oy) * s_scale_y))
                 
                 if feedback.get('show_red', False) or feedback.get('show_red') == True:
-                    draw_red_cx = int(round((feedback['red_cx'] * z + ox) * self.scale_x))
-                    draw_red_cy = int(round((feedback['red_cy'] * z + oy) * self.scale_y))
-                    fb_red_rx = int(round(feedback['red_rx'] * z * self.scale_x))
-                    fb_red_ry = int(round(feedback['red_ry'] * z * self.scale_y))
+                    draw_red_cx = int(round((feedback['red_cx'] * z + ox) * s_scale_x))
+                    draw_red_cy = int(round((feedback['red_cy'] * z + oy) * s_scale_y))
+                    fb_red_rx = int(round(feedback['red_rx'] * z * s_scale_x))
+                    fb_red_ry = int(round(feedback['red_ry'] * z * s_scale_y))
                     
                     if fb_red_rx > 0 and fb_red_ry > 0:
                         for angle in range(0, 360, 6):
@@ -782,7 +796,7 @@ class TargetVisionRenderer:
                             px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                             lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
                             thickness=1, dashed=True, is_hit=False, 
-                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                            zoom_params=zoom_params[side], scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                         )
                     elif '10' in ringe:
                         Helfer.draw_smart_ellipse(
@@ -791,7 +805,7 @@ class TargetVisionRenderer:
                             px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                             lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
                             thickness=1, dashed=True, is_hit=False, 
-                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                            zoom_params=zoom_params[side], scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                         )
                     
                     if ringe:
@@ -803,11 +817,11 @@ class TargetVisionRenderer:
                                 px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                                 lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
                                 thickness=1, dashed=True, is_hit=False, 
-                                zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                                zoom_params=zoom_params[side], scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                             )
                 else:
-                    fb_ideal_rx = int(round(feedback['ideal_rx'] * z * self.scale_x))
-                    fb_ideal_ry = int(round(feedback['ideal_ry'] * z * self.scale_y))
+                    fb_ideal_rx = int(round(feedback['ideal_rx'] * z * s_scale_x))
+                    fb_ideal_ry = int(round(feedback['ideal_ry'] * z * s_scale_y))
                     if fb_ideal_rx > 0 and fb_ideal_ry > 0:
                         for angle in range(0, 360, 6):
                             cv2.ellipse(roi, (draw_cx, draw_cy), (fb_ideal_rx, fb_ideal_ry), 0, angle, angle + 2, (0, 255, 0), 1, cv2.LINE_AA)
@@ -829,7 +843,7 @@ class TargetVisionRenderer:
                             px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                             lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
                             thickness=1, dashed=True, is_hit=False, 
-                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                            zoom_params=zoom_params[side], scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                         )
                         
                     if innenzehner > 0:
@@ -839,7 +853,7 @@ class TargetVisionRenderer:
                             px_x=px_x, px_y=px_y, korrektur=korrektur, korr_r4=korr_r4,
                             lens_cx=lens_cx, lens_cy=lens_cy, is_ring=True, 
                             thickness=1, dashed=True, is_hit=False, 
-                            zoom_params=zoom_params[side], scale_x=self.scale_x, scale_y=self.scale_y, r_limit=r_limit_mm
+                            zoom_params=zoom_params[side], scale_x=s_scale_x, scale_y=s_scale_y, r_limit=r_limit_mm
                         )
                             
         coupled = bool(
@@ -855,17 +869,22 @@ class TargetVisionRenderer:
         if not show_right:
             self.btn_right_coords = self.btn_edit_right_coords = self.btn_center_right_coords = None
 
+        scaled_w_right = int((orig_w - self.w_left_displayed) * self.scale_x)
+        two_lines_l = show_left and self._needs_two_lines(self.msg_left, scaled_w_left, show_single_btn=dual_cam)
+        two_lines_r = show_right and self._needs_two_lines(self.msg_right, scaled_w_right, show_single_btn=(dual_cam and not show_left))
+        shared_bar_h = 65 if (two_lines_l or two_lines_r) else 40
+
         if show_left:
             self.draw_camera_overlay(
                 combined_view, 'left', self.pad_x, scaled_w_left, cv_h,
-                show_single_btn=dual_cam
+                show_single_btn=dual_cam, bar_h=shared_bar_h
             )
 
         if show_right:
             self.draw_camera_overlay(
                 combined_view, 'right', self.pad_x + scaled_w_left,
-                int((orig_w - self.w_left_displayed) * self.scale_x), cv_h,
-                show_single_btn=(dual_cam and not show_left)
+                scaled_w_right, cv_h,
+                show_single_btn=(dual_cam and not show_left), bar_h=shared_bar_h
             )
             
         margin_x = 20
@@ -966,16 +985,19 @@ class TargetVisionRenderer:
             current_fps = 1.0 / delta_t
             self.fps = (self.fps * 0.9) + (current_fps * 0.1) 
             
-        msg_for_fps = self.msg_left if show_left else self.msg_right
-        width_for_fps = scaled_w_left if show_left else int((orig_w - self.w_left_displayed) * self.scale_x)
-        #fps_btn_reserve = 450 if coupled else 340
-        fps_btn_reserve = 450 if dual_cam else 340
-        
-        (tw, _), _ = cv2.getTextSize(msg_for_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        bar_h = 65 if (tw > (width_for_fps - fps_btn_reserve) and len(msg_for_fps) > 15) else 40
+        #msg_for_fps = self.msg_left if show_left else self.msg_right
+        #width_for_fps = scaled_w_left if show_left else int((orig_w - self.w_left_displayed) * self.scale_x)
+        ##fps_btn_reserve = 450 if coupled else 340
+        #fps_btn_reserve = 450 if dual_cam else 340
+        #
+        #(tw, _), _ = cv2.getTextSize(msg_for_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        #bar_h = 65 if (tw > (width_for_fps - fps_btn_reserve) and len(msg_for_fps) > 15) else 40
+        #
+        #fps_x = getattr(self, 'pad_x', 0) + 10
+        #fps_y = cv_h - bar_h - 8 
         
         fps_x = getattr(self, 'pad_x', 0) + 10
-        fps_y = cv_h - bar_h - 8 
+        fps_y = cv_h - shared_bar_h - 8
         
         cv2.putText(combined_view, f"FPS: {int(self.fps)}", (fps_x, fps_y), 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, (130, 180, 255), 1, cv2.LINE_AA)
@@ -1005,20 +1027,27 @@ class TargetVisionRenderer:
                 continue
 
             # Rechte Kante & Leisten-Höhe der jeweiligen Seite bestimmen
+            #if side == 'left':
+            #    side_right_x = getattr(self, 'pad_x', 0) + scaled_w_left
+            #    side_w = scaled_w_left
+            #    side_msg = self.msg_left
+            #    side_btn_res = 450 if dual_cam else 340
+            #else:
+            #    side_right_x = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x)
+            #    side_w = int((orig_w - self.w_left_displayed) * self.scale_x)
+            #    side_msg = self.msg_right
+            #    side_btn_res = 450 if (dual_cam and not show_left) else 340
+            #
+            #(mtw, _), _ = cv2.getTextSize(side_msg, font_ind, 0.5, 1)
+            #side_bar_h = 65 if (mtw > (side_w - side_btn_res) and len(side_msg) > 15) else 40
+            #ind_y = cv_h - side_bar_h - 12
+
             if side == 'left':
                 side_right_x = getattr(self, 'pad_x', 0) + scaled_w_left
-                side_w = scaled_w_left
-                side_msg = self.msg_left
-                side_btn_res = 450 if dual_cam else 340
             else:
                 side_right_x = getattr(self, 'pad_x', 0) + int(orig_w * self.scale_x)
-                side_w = int((orig_w - self.w_left_displayed) * self.scale_x)
-                side_msg = self.msg_right
-                side_btn_res = 450 if (dual_cam and not show_left) else 340
 
-            (mtw, _), _ = cv2.getTextSize(side_msg, font_ind, 0.5, 1)
-            side_bar_h = 65 if (mtw > (side_w - side_btn_res) and len(side_msg) > 15) else 40
-            ind_y = cv_h - side_bar_h - 12
+            ind_y = cv_h - shared_bar_h - 12
 
             side_char = "L" if side == 'left' else "R"
             side_color = (255, 100, 0) if side == 'left' else (0, 0, 255)  # BGR: Blau (L) / Rot (R)

@@ -1083,6 +1083,10 @@ class TargetTracker:
                     clicked_side = 'right'
                     raw_x -= self.renderer.w_left_displayed
 
+                norm_s = getattr(self.renderer, 'side_norm_scales', {}).get(clicked_side, 1.0)
+                raw_x /= norm_s
+                raw_y /= norm_s
+
                 # ---> ELA FIX: Klick durch das Zoom-Korsett (Cinematic Zoom) zurückrechnen! <---
                 z_params = getattr(self.renderer, 'last_zoom_params', {}).get(clicked_side, (1.0, 0.0, 0.0))
                 z_factor, z_ox, z_oy = z_params
