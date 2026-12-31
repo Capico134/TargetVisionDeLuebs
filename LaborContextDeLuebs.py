@@ -1152,10 +1152,29 @@ class LaborContext:
 
         config_ram = app.package_data['config']
         diffs = self._diff_configs(loaded_cfg, config_ram)
+        missing_in_file = [
+            f"[{sec}] {key}"
+            for sec in config_ram.sections()
+            for key in config_ram.options(sec)
+            if not loaded_cfg.has_option(sec, key)
+        ]
+
         if not diffs:
-            messagebox.showinfo("Keine Unterschiede", "Die gewählte Datei ist bereits zu 100 % identisch mit dem aktuellen Stand im Labor.")
+            if missing_in_file:
+                preview = "\n".join(f"• {m}" for m in missing_in_file[:15])
+                if len(missing_in_file) > 15:
+                    preview += f"\n• … und {len(missing_in_file) - 15} weitere."
+                messagebox.showinfo(
+                    "Keine Abweichungen (Datei unvollständig)",
+                    "Alle in dieser Datei enthaltenen Parameter stimmen bereits mit dem Labor überein.\n\n"
+                    f"⚠️ {len(missing_in_file)} neuere Parameter fehlen in dieser Datei und bleiben im Labor unverändert:\n"
+                    f"{preview}\n\n"
+                    "Tipp: Über 'Config-Datei sichern unter' kannst du die Datei bei Bedarf auf den aktuellen Stand bringen."
+                )
+            else:
+                messagebox.showinfo("Keine Unterschiede", "Die gewählte Datei ist bereits zu 100 % identisch mit dem aktuellen Stand im Labor.")
             return
-        
+
         file_meta = self.dm.read_config_metadata(filepath)
         curr_ver = f"v{self.dm.get_current_version()}"
 
@@ -1166,12 +1185,22 @@ class LaborContext:
             )
         else:
             meta_info = f"📄 Ältere / manuelle Datei (keine Export-Metadaten)  |  Aktuelle Version: {curr_ver}\n\n"
-        
+
+        missing_info = ""
+        if missing_in_file:
+            shown = ", ".join(missing_in_file[:8])
+            extra = f" (+{len(missing_in_file) - 8} weitere)" if len(missing_in_file) > 8 else ""
+            missing_info = (
+                f"⚠️ {len(missing_in_file)} Parameter fehlen in dieser Datei (bleiben im Labor unverändert):\n"
+                f"    {shown}{extra}\n\n"
+            )
+
         selected = self._show_config_diff_dialog(
             app,
             title=f"Config-Datei laden – {os.path.basename(filepath)}",
             intro_text=(
                 f"{meta_info}"
+                f"{missing_info}"
                 f"Wähle aus, welche Parameter aus '{os.path.basename(filepath)}' ins Labor geladen werden sollen.\n"
                 "Hinweis: Deine aktive config.ini wird erst beim Klick auf 'Einstellungen speichern' überschrieben."
             ),
