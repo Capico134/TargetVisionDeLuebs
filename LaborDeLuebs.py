@@ -159,6 +159,7 @@ class LaborApp:
         
         # ---> NEU: Die Eintrittskarten für das Battle Royale <---
         self.grenzwert_hough_var = tk.DoubleVar(value=7.0)
+        self.grenzwert_abriss_var = tk.DoubleVar(value=2.4)
         self.abriss_min_hebel_var = tk.DoubleVar(value=0.0)
         
         self.zoom_factor = 1.0

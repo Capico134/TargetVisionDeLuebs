@@ -76,6 +76,7 @@ class TargetDetector:
         self.farb_bonus_limit = self.config.getfloat('Erkennung', 'farb_bonus_limit', fallback=150.0)
         self.farb_bonus_kurve = self.config.getfloat('Erkennung', 'farb_bonus_kurve', fallback=2.0)
         self.grenzwert_hough = self.config.getfloat('Erkennung', 'grenzwert_hough', fallback=7.0)
+        self.grenzwert_abriss = self.config.getfloat('Erkennung', 'grenzwert_abriss', fallback=2.4)
         self.abriss_min_hebel = self.config.getfloat('Erkennung', 'abriss_min_hebel', fallback=0.0)
         
         # ---> NEU: Optische Parameter & Linsen-Geometrie komplett im RAM cachen <---
@@ -1547,7 +1548,8 @@ class TargetDetector:
                                     
                                     # Das Sicherheitsnetz für das "Hebel-Problem"
                                     min_hebel = self.abriss_min_hebel 
-                                    grenzwert_abriss = 2.4 #4.58 
+                                    #grenzwert_abriss = 2.4 #4.58 
+                                    grenzwert_abriss = self.grenzwert_abriss
                                     
                                     # ---> KANDIDAT 1: CoG (Classic - Riss-Mitte) <---
                                     d_cog_center = np.hypot(cog_x - cx_edge_center, cog_y - cy_edge_center)
@@ -1705,10 +1707,11 @@ class TargetDetector:
                     _, _, _, export_details = self.calculate_hole_score(cx, cy, current_caliber_radius, thresh_new, thresh_raw, export_details=True)
                     
                     # ---> DEINE IDEE: Wir quetschen die Metadaten der Verlierer schlank mit rein! <---
-                    if self.erkennungs_methode == 'C' and 'valid_candidates' in locals():
-                        export_details['all_candidates'] = valid_candidates
-                        #print(f"valid_candidates: {valid_candidates}")
-                    #print(f"export_details: {export_details}")
+                    if self.erkennungs_methode == 'C' and 'kandidaten' in locals():
+                        export_details['all_candidates'] = [
+                            c if c.get('valid', True) else dict(c, name=f"❌ {c['name']}")
+                            for c in kandidaten
+                        ]
                 else:
                     export_details = None
                 # =========================================================================

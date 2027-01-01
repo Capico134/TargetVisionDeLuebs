@@ -134,6 +134,7 @@ PARAMETER_LEXIKON = {
     "hough_param1": "Kanten-Schwellwert für den Hough-Algorithmus. Höhere Werte ignorieren weiche Schatten zuverlässiger.",
     "hough_param2": "Kreis-Strenge für den Hough-Algorithmus. Niedrigere Werte finden leichter Kreise, können aber mehr Kandidaten erzeugen.",
     "grenzwert_hough": "Battle-Royale-Eintrittskarte für den Hough-Filter: Der gefundene Kreis muss zu mindestens X % (z. B. 7.0 %) auf neuem Riss liegen, um zugelassen zu werden.",
+    "grenzwert_abriss": "Mindest-Flächenanteil (in %) neuer Loch-Pixel innerhalb des Kaliberkreises, damit ein Abrisskanten-Kandidat ins Battle Royale darf (Standard: 2.4). Schützt vor Fehltreffern an winzigen Papier-Splittern; kleinere Werte erlauben extremere Loch-in-Loch-Peilungen auf Kosten der Ausreißer-Sicherheit.",
     "blur_kernel_size": "Weichzeichner-Stärke vor der Analyse (ungerade Zahl: 1, 3, 5, 7...; 0/1 = aus). Höhere Werte glätten Bildrauschen, können aber winzige 50m-Löcher abschwächen. Im Labor in Ansicht 7 ('Engine-Brille') direkt sichtbar.",
     "morph_kernel_size": "Morphologie-Filtergröße (Close): Schließt kleine Lücken in stark ausgefransten Rissen, bevor Fläche und Zentrum berechnet werden (0 = aus).",
     "max_aspect_ratio": "Anti-Verschiebungs-Filter: Extrem schmale, hochkant in die Länge gezogene Fragmente (Höhe/Breite > Limit) werden als Störung ignoriert und maskiert.",

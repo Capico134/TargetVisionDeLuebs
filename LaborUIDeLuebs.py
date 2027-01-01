@@ -852,6 +852,7 @@ class LaborUIBuilder:
         self.make_slider(param_frame, "abriss_max_edge_percent:", self.app.abriss_max_edge_percent_var, 0.4, 1.5, 0.01, key="abriss_max_edge_percent")
         self.make_slider(param_frame, "abriss_base_bonus:", self.app.abriss_base_bonus_var, 0.0, 30.0, 0.5, key="abriss_base_bonus")
         self.make_slider(param_frame, "abriss_min_hebel (px):", self.app.abriss_min_hebel_var, 0.0, 10.0, 0.5, key="abriss_min_hebel") 
+        self.make_slider(param_frame, "grenzwert_abriss (%):", self.app.grenzwert_abriss_var, 0.0, 20.0, 0.1, key="grenzwert_abriss")
         self.make_slider(param_frame, "min_score_valid (Discard):", self.app.min_score_valid_var, 10.0, 150.0, 1.0, key="min_score_valid")
         tk.Label(param_frame, text="--- Anti-Doppelzählung ---", fg="#3498db").pack(pady=(10, 5))
         self.make_slider(param_frame, "clipping_factor_history:", self.app.clipping_factor_history_var, 0.05, 1.5, 0.01, key="clipping_factor_history")

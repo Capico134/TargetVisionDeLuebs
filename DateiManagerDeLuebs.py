@@ -402,6 +402,7 @@ farb_bonus_aktiv = no
 farb_bonus_limit = 150.0
 farb_bonus_kurve = 2.0
 grenzwert_hough = 7.0
+grenzwert_abriss = 2.4
 abriss_min_hebel = 0.0
 blur_kernel_size = 7
 detail_export_aktiv = no
