@@ -927,8 +927,12 @@ class TargetDetector:
         
         # 1. Bildverarbeitung (Brauchen wir so oder so für das Ausmessen des Spiegels / die rote Box)
         gray_frame = cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2GRAY)
-        
+                
+        #_, thresh = cv2.threshold(gray_frame, 100, 255, cv2.THRESH_BINARY_INV)
         _, thresh = cv2.threshold(gray_frame, 100, 255, cv2.THRESH_BINARY_INV)
+        open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, open_kernel)
+        
         contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         groesste_kontur = max(contours, key=cv2.contourArea) if contours else None
         if groesste_kontur is not None and cv2.contourArea(groesste_kontur) >= 1000:
@@ -936,6 +940,18 @@ class TargetDetector:
         else:
             groesste_kontur = None
             x, y, w, h = 0, 0, gray_frame.shape[1], gray_frame.shape[0]
+
+        # 2. ELA Bypass: Haben wir den Nullpunkt schon im StateManager gespeichert?
+        # Spiegel-Geometrie vorab prüfen (wird für Erdnuss-Weiche & GUI-Feedback genutzt)
+        seite_str = "links" if side == 'left' else "rechts"
+        config_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
+        config_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
+
+        ideal_rx = int((spiegel_mm * config_x) / 2)
+        ideal_ry = int((spiegel_mm * config_y) / 2)
+        is_erdnuss = (spiegel_mm > 0.0) and (groesste_kontur is not None) and (
+            (w > ideal_rx * 2.2) or (h > ideal_ry * 2.2)
+        )
 
         # 2. ELA Bypass: Haben wir den Nullpunkt schon im StateManager gespeichert?
         nullpunkt = self.sm.nullpunkts.get(side)
@@ -956,13 +972,34 @@ class TargetDetector:
                 kernel = np.ones((shrink_size, shrink_size), np.uint8)
                 mask_shrunk = cv2.erode(mask, kernel, iterations=1)
 
+                # Bei regulärem Spiegel Suche auf das Zentrum begrenzen (sperrt weiße Ringzahlen aus)
+                if not is_erdnuss:
+                    center_mask = np.zeros_like(gray_frame)
+                    #search_r = max(5, int(min(w, h) * 0.15))
+                    search_r = max(5, int(min(w, h) * 0.08))
+                    cv2.circle(center_mask, (int(x + w / 2), int(y + h / 2)), search_r, 255, -1)
+                    mask_shrunk = cv2.bitwise_and(mask_shrunk, center_mask)
+                    #self.log(side, f"🔎 Sniper-Check: Box=({x},{y},{w}x{h}) | Ideal=({ideal_rx*2}x{ideal_ry*2}) | Erdnuss={is_erdnuss}")
+
                 masked_gray = cv2.bitwise_and(gray_frame, gray_frame, mask=mask_shrunk)
                 blurred_gray = cv2.GaussianBlur(masked_gray, (5, 5), 0)
                 _, max_val, _, max_loc = cv2.minMaxLoc(blurred_gray)
 
                 if max_val > 100:
-                    cx, cy = max_loc
-                    self.log(side, f"🎯 Weißer Punkt exakt zentriert auf X:{cx} Y:{cy}", True)
+                    # Schwerpunkt des gesamten weißen Punktes berechnen (statt nur des hellsten Einzelpixels)
+                    dot_thresh = max(100, int(max_val * 0.85))
+                    _, dot_mask = cv2.threshold(blurred_gray, dot_thresh, 255, cv2.THRESH_BINARY)
+                    dot_cnts, _ = cv2.findContours(dot_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+                    cx, cy = float(max_loc[0]), float(max_loc[1])
+                    if dot_cnts:
+                        best_dot = max(dot_cnts, key=lambda c: cv2.pointPolygonTest(c, max_loc, True))
+                        M = cv2.moments(best_dot)
+                        if M["m00"] > 0:
+                            cx = (M["m10"] / M["m00"]) + 0.5
+                            cy = (M["m01"] / M["m00"]) + 0.5
+
+                    self.log(side, f"🎯 Weißer Punkt exakt zentriert auf X:{cx:.1f} Y:{cy:.1f}", True)
                     punkt_gefunden = True
 
             # Stufe 2 (50m oder 10m ohne weißen Punkt): Blinde Ring-Korrelation
@@ -970,26 +1007,15 @@ class TargetDetector:
                 ring_hit = self._find_center_by_rings(gray_frame, side, targets[aktive_scheibe_id])
                 if ring_hit is not None:
                     cx, cy, conf = ring_hit
-                    #self.log("SYSTEM", f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
                     self.log(side, f"🎯 Ringe erkannt! Zentrum auf X:{cx:.0f} Y:{cy:.0f} (Korrelation: {conf*100:.1f}%)", True)
                     punkt_gefunden = True
 
             # Stufe 3 (Notanker): Erdnuss-Mitte
             if not punkt_gefunden:
                 cx, cy = int(x + (w / 2)), int(y + (h / 2))
-                #self.log("SYSTEM", "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
                 self.log(side, "⚠️ Kein weißer Punkt & keine Ringe! Fallback auf Erdnuss-Mitte.", True)
 
         # 3. Das Feedback-Objekt für den Renderer (GUI) zusammenbauen
-        seite_str = "links" if side == 'left' else "rechts"
-        config_x = self.config.getfloat('Kameras', f'px_pro_mm_x_{seite_str}', fallback=5.0)
-        config_y = self.config.getfloat('Kameras', f'px_pro_mm_y_{seite_str}', fallback=5.0)
-        
-        ideal_rx = int((spiegel_mm * config_x) / 2)
-        ideal_ry = int((spiegel_mm * config_y) / 2)
-        is_erdnuss = (spiegel_mm > 0.0) and (groesste_kontur is not None) and (
-            (w > ideal_rx * 2.2) or (h > ideal_ry * 2.2)
-        )
 
         feedback_data = {
             'cx': cx, 'cy': cy,

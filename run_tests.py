@@ -1,3 +1,38 @@
+"""
+TargetVision DeLübs – Automatisierte Regression-Tests (run_tests.py)
+====================================================================
+
+AUFRUF (CLI):
+  1) Standard-Regression (für GitHub Actions & lokale Prüfung):
+       python run_tests.py
+     -> Prüft alle in TESTCASE_ZIPS gelisteten ZIPs im Ordner 'testcases/'
+        und lädt fehlende Basis-ZIPs automatisch von deluebs.com nach.
+
+  2) Beliebigen Ordner testen (z. B. eigene Match-Sammlung):
+       python run_tests.py <ordnerpfad>
+     -> Scannt alle .zip-Dateien im angegebenen Ordner (ohne Auto-Download).
+
+SIDECAR-VARIANTEN (optional, im selben Ordner wie das ZIP):
+  Um ein Basis-ZIP mehrfach oder mit angepassten Sollwerten zu testen, ohne
+  neue Bild-ZIPs hochzuladen, können Textdateien mit '__' daneben liegen:
+
+    Basis-ZIP:   MATCH000164.zip
+    Variante:    MATCH000164__<Variante>.ini                (ersetzt config.ini)
+                 MATCH000164__<Variante>.json               (ersetzt match.json)
+                 MATCH000164__<Variante>.zielscheiben.json  (ersetzt zielscheiben.json)
+
+  Regeln:
+  - Ohne Sidecars läuft einfach das ZIP selbst (100 % Standardverhalten).
+  - Mit Sidecars entsteht genau 1 Testfall pro eindeutigem <Variante>-Namen
+    (z. B. __v1, __v2 -> 2 Testfälle, keine Mischkombinationen).
+  - Fehlt einer Variante eine der drei Dateien, greift automatisch der
+    Fallback aus dem Basis-ZIP.
+
+WEITERE OPTIONEN & AUSGABEN:
+  - GLOBAL_OVERRIDES im Code: Schnelle "Was-wäre-wenn"-Parameter-Tests über alle Matches.
+  - Ergebnisse landen in 'test_report.txt' (Zusammenfassung) und 'treffer_log.txt' (Engine-Log).
+"""
+
 import os
 import sys
 import zipfile
@@ -69,8 +104,8 @@ TESTCASE_ZIPS = [
     "MATCH000069_verbessert.zip",
     "MATCH000092_verbessert.zip",
     "MATCH000163_ohneVersch.zip",
-    "MATCH000164_mitVersch_v2.zip",
-    "MATCH000166_mehrfachversch_v2.zip",
+    "MATCH000164_mitVersch.zip",
+    "MATCH000166_mehrfachversch.zip",
 ]
 
 def ensure_testcases(test_dir):
@@ -95,6 +130,59 @@ def ensure_testcases(test_dir):
                 print(f"❌ KRITISCH: Konnte '{zname}' nicht von {url} laden: {e}")
                 sys.exit(1)
 
+def collect_test_cases(test_dir, zip_files):
+    """
+    Erzeugt eine flache Testliste: (label, zip_path, ini_path, json_path).
+    - Ohne Sidecars: 1 Eintrag direkt aus dem ZIP.
+    - Mit Sidecars ('<ZipName>__<Variante>.ini' / '.json'): 1 Eintrag pro Variante
+      (fehlende .ini oder .json fallen automatisch auf den ZIP-Inhalt zurück).
+    """
+    dir_entries = [
+        f for f in os.listdir(test_dir)
+        if os.path.isfile(os.path.join(test_dir, f))
+    ]
+    test_cases = []
+
+    for zip_file in zip_files:
+        zip_path = os.path.join(test_dir, zip_file)
+        stem = os.path.splitext(zip_file)[0]
+        prefix = f"{stem}__"
+        prefix_low = prefix.lower()
+
+        variants = {}  # variant_lower -> {'name': str, 'ini': ..., 'json': ..., 'targets': ...}
+        for fname in dir_entries:
+            fname_low = fname.lower()
+            if not fname_low.startswith(prefix_low):
+                continue
+
+            if fname_low.endswith('.zielscheiben.json'):
+                slot, suffix_len = 'targets', len('.zielscheiben.json')
+            elif fname_low.endswith('.ini'):
+                slot, suffix_len = 'ini', len('.ini')
+            elif fname_low.endswith('.json'):
+                slot, suffix_len = 'json', len('.json')
+            else:
+                continue
+
+            variant_name = fname[len(prefix):-suffix_len]
+            if not variant_name:
+                continue
+
+            v_key = variant_name.lower()
+            if v_key not in variants:
+                variants[v_key] = {'name': variant_name, 'ini': None, 'json': None, 'targets': None}
+            variants[v_key][slot] = os.path.join(test_dir, fname)
+
+        if not variants:
+            test_cases.append((zip_file, zip_path, None, None, None))
+        else:
+            for v_key in sorted(variants):
+                v = variants[v_key]
+                label = f"{zip_file} [{v['name']}]"
+                test_cases.append((label, zip_path, v['ini'], v['json'], v['targets']))
+
+    return test_cases
+
 # ==========================================
 # HAUPT-TEST-LOGIK
 # ==========================================
@@ -104,17 +192,24 @@ def run_all_tests():
     report_file = "test_report.txt"
     treffer_log_file = "treffer_log.txt"
     
-    # ---> NEU: Stellt sicher, dass der Ordner existiert und fehlende ZIPs geladen werden <---
-    ensure_testcases(test_dir)
-    
-    # ---> NEU ELA: Stoppuhr für reine OpenCV/Engine-Zeit starten! <---
+    if len(sys.argv) > 1:
+        test_dir = sys.argv[1]
+        if not os.path.isdir(test_dir):
+            print(f"❌ Ordner nicht gefunden: '{test_dir}'")
+            sys.exit(1)
+        zip_files = sorted([f for f in os.listdir(test_dir) if f.lower().endswith('.zip')])
+    else:
+        test_dir = "testcases"
+        ensure_testcases(test_dir)
+        zip_files = list(TESTCASE_ZIPS)
+
     start_time_engine = time.time()
 
-    #zip_files = sorted([f for f in os.listdir(test_dir) if f.endswith('.zip')])
-    zip_files = list(TESTCASE_ZIPS)
     if not zip_files:
         print(f"⚠️ Keine ZIP-Dateien im Ordner '{test_dir}' gefunden.")
         sys.exit(1)
+
+    test_cases = collect_test_cases(test_dir, zip_files)
 
     # ANSI Color Codes für die Konsole
     C_GREEN = '\033[92m'
@@ -152,31 +247,28 @@ def run_all_tests():
     total_valid_hits = 0
     total_kandidaten_gesamt = 0
 
-    for zip_file in zip_files:
-        zip_path = os.path.join(test_dir, zip_file)
-        
+    for label, zip_path, ini_path, json_path, targets_path in test_cases:
         smart_logger.log_lines.append("\n" + "="*80)
-        smart_logger.log_lines.append(f"TESTLAUF FÜR: {zip_file}")
+        smart_logger.log_lines.append(f"TESTLAUF FÜR: {label}")
         smart_logger.log_lines.append("="*80 + "\n")
-        
+
         try:
             with zipfile.ZipFile(zip_path, 'r') as zf:
                 all_files = zf.namelist()
                 orig_files = sorted([f for f in all_files if "_orig" in f])
-                
-                # 1. config.ini laden
-                config_name = next((f for f in all_files if "config.ini" in f), None)
-                if not config_name:
-                    log(f"{C_YELLOW}⏭️ SKIPPED: {zip_file} (Keine config.ini gefunden){C_END}")
-                    continue
-                    
-                # ---> DER FIX: Wir nutzen den Spion, leiten sein Log aber an den SmartLogger um! <---
-                config = AuditedConfigParser(log_callback=log) 
-                config.read_string(zf.read(config_name).decode('utf-8'))
+
+                # 1. config.ini laden (Sidecar hat Vorrang, sonst Fallback auf ZIP)
+                config = AuditedConfigParser(log_callback=log)
+                if ini_path:
+                    config.read(ini_path, encoding='utf-8')
+                else:
+                    config_name = next((f for f in all_files if "config.ini" in f), None)
+                    if not config_name:
+                        log(f"{C_YELLOW}⏭️ SKIPPED: {label} (Keine config.ini gefunden){C_END}")
+                        continue
+                    config.read_string(zf.read(config_name).decode('utf-8'))
                 config.apply_legacy_mapping()
-                
-                # =======================================================  # <--- BLEIBT SO
-                
+
                 # =======================================================
                 # WAS-WÄRE-WENN OVERRIDES
                 # =======================================================
@@ -193,30 +285,35 @@ def run_all_tests():
                     for key, val in keys.items():
                         config.set(section, key, val)
                 # =======================================================
-                
-                # =======================================================
-                # ---> NEU: CHECK FÜR AKTIVEN DETAIL-EXPORT <---
-                # =======================================================
+
                 if config.getboolean('Erkennung', 'detail_export_aktiv', fallback=False):
-                    log(f"{C_YELLOW}⚠️ WARNUNG:{C_END} 'detail_export_aktiv' ist in {zip_file} EINGESCHALTET!")
+                    log(f"{C_YELLOW}⚠️ WARNUNG:{C_END} 'detail_export_aktiv' ist in {label} EINGESCHALTET!")
 
-
-                # 2. Golden Master match.json laden
-                match_json_name = next((f for f in all_files if "match.json" in f), None)
-                if not match_json_name:
-                    log(f"{C_YELLOW}⏭️ SKIPPED: {zip_file} (Keine match.json gefunden){C_END}")
-                    continue
-                original_match_data = json.loads(zf.read(match_json_name).decode('utf-8'))
+                # 2. Golden Master match.json laden (Sidecar hat Vorrang, sonst Fallback auf ZIP)
+                if json_path:
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        original_match_data = json.load(f)
+                else:
+                    match_json_name = next((f for f in all_files if "match.json" in f), None)
+                    if not match_json_name:
+                        log(f"{C_YELLOW}⏭️ SKIPPED: {label} (Keine match.json gefunden){C_END}")
+                        continue
+                    original_match_data = json.loads(zf.read(match_json_name).decode('utf-8'))
                 
                 # 3. Echte Engine & ECHTEN StateManager aufbauen
                 dm_real = DateiManager()
                 d_dm = DummyDateiManager(dm_real)
                 
-                # Falls das ZIP eine eigene zielscheiben.json (Time-Capsule) enthält, diese nutzen!
-                targets_json_name = next((f for f in all_files if "zielscheiben.json" in f), None)
-                if targets_json_name:
-                    zip_targets = json.loads(zf.read(targets_json_name).decode('utf-8'))
-                    d_dm.load_targets = lambda: zip_targets
+                # Sidecar-zielscheiben.json hat Vorrang, sonst Time-Capsule aus dem ZIP, sonst lokal
+                if targets_path:
+                    with open(targets_path, 'r', encoding='utf-8') as f:
+                        custom_targets = json.load(f)
+                    d_dm.load_targets = lambda t=custom_targets: t
+                else:
+                    targets_json_name = next((f for f in all_files if "zielscheiben.json" in f), None)
+                    if targets_json_name:
+                        zip_targets = json.loads(zf.read(targets_json_name).decode('utf-8'))
+                        d_dm.load_targets = lambda t=zip_targets: t
                 
                 d_sm = StateManager(config, d_dm)
                 detector = TargetDetector(config, d_dm, d_sm, smart_logger.log_callback)
@@ -306,18 +403,18 @@ def run_all_tests():
                 
                 # 6. ERGEBNIS DRUCKEN & LOGGEN
                 if match_passed:
-                    log(f"{C_GREEN}✅ PASS:{C_END} {zip_file}")
+                    log(f"{C_GREEN}✅ PASS:{C_END} {label}")
                     passed_count += 1
                 else:
-                    log(f"{C_RED}❌ FAIL:{C_END} {zip_file}")
+                    log(f"{C_RED}❌ FAIL:{C_END} {label}")
                     for err in error_messages:
                         log(f"      {C_RED}-> {err}{C_END}")
                     failed_count += 1
-                
+
                 total_valid_hits += len(d_sm.shots)
-                    
+
         except Exception as e:
-            log(f"{C_RED}⚠️ ERROR bei {zip_file}:{C_END} {str(e)}")
+            log(f"{C_RED}⚠️ ERROR bei {label}:{C_END} {str(e)}")
             failed_count += 1
 
         total_kandidaten_gesamt += detector.eval_counter
