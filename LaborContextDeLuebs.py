@@ -346,7 +346,7 @@ class LaborContext:
 
             d_dm.debug_images.pop(f"diff_letzter_treffer_{f_side}", None)
             d_dm.debug_images.pop(f"diff_letzte_verworfene_auswertung_{f_side}", None)
-            d_dm.debug_images.pop(f"letzte_abrisskante_{f_side}", None)
+            #d_dm.debug_images.pop(f"letzte_abrisskante_{f_side}", None)
 
             # =========================================================================
             # ---> DER ZEITMASCHINEN-FIX (DAS MASKEN-PARADOXON) <---
@@ -448,7 +448,8 @@ class LaborContext:
                 optics=opt,
                 
                 nullpunkt=d_sm.nullpunkts.get(f_side),
-                abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{f_side}")),
+                #abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{f_side}")),
+                abrisskante=self._safe_copy(detector.last_abrisskante.get(f_side)),
                 raw_diff=self._safe_copy(raw_diff),
                 thresh_raw=self._safe_copy(thresh_raw),
                 color_dist=self._safe_copy(color_dist),
