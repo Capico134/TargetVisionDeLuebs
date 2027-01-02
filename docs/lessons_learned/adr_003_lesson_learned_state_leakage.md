@@ -1,7 +1,7 @@
 # Lesson Learned: State Leakage & Separation of Concerns im Labor
 
 **Datum:** 21.11.2026
-**Status:** Analysiert & Dokumentiert
+**Status:** ✅ Gelöst (Umgesetzt via ADR-004 `FrameContext` & `FrameResult` in `DetectionDeLuebs.py`)
 **Thema:** Architektur-Schulden durch parallele Bildverwaltung im Labor (Verschiebungskorrektur & Cache)
 
 ## 1. Ausgangssituation
@@ -40,3 +40,15 @@ result = detector.process_frame(raw_image, side)
 Der Lazy Cache speichert dann einfach nur dieses *eine* `result`-Objekt. Wenn der Nutzer zurückspringt, holt das Labor einfach `result = cache[index]` und gibt `result.history_mask` an den Renderer. Das Labor muss nie wieder wissen, woher die Maske kommt oder ob das Bild verschoben wurde.
 
 **Fazit:** Der aktuelle Fix funktioniert technisch einwandfrei, ist aber architektonisch ein "Patch". Für den anstehenden 50m-Praxistest frieren wir dieses funktionierende System exakt so ein (Golden Master). Bei künftigen großen Refactorings wissen wir nun, dass wir die Schnittstelle zwischen Engine und Labor durch strikte Daten-Pakete (`FrameResults`) entkoppeln müssen.
+
+---
+
+## 5. Nachtrag: Umsetzung (`FrameResult`-Architektur)
+
+Das oben skizzierte **Frame-Result-Pattern** wurde in zwei Schritten vollständig umgesetzt:
+1. **Labor-Seite ([ADR-004](adr_004_labor_frame_context.md)):** Einführung von `FrameContext` und `LaborContext` für zustandsloses Rendering und 0-ms-TimeTravel.
+2. **Engine-Seite (`DetectionDeLuebs.py` & `LaborContextDeLuebs.py`):**
+   * `TargetDetector.detect_new_shot()` liefert nun ein einheitliches `FrameResult` (`shot_found`, `shift`, `diff_new`, `abrisskante`) statt eines reinen `bool`.
+   * Die alten Umwege über `d_dm.debug_images` (`diff_letzter_treffer`, `letzte_abrisskante`) und `detector.last_shift` / `detector.last_abrisskante` im Labor wurden komplett entfernt; Abrisskanten werden im Live-Betrieb nicht mehr als PNGs gespeichert.
+   * `detail_export` wird sauber pro Aufruf als Parameter übergeben, statt `detector.detail_export_aktiv` in der Replay-Schleife hin- und herzuschalten.
+   * Pro-Schuss-Daten (`pos`, `score`, `score_export_details`) bleiben sauber getrennt im `StateManager` (`add_shot`).

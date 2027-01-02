@@ -1,7 +1,7 @@
-# ADR 003: Einführung des FrameContext (Seiden-Muster) im Labor
+# ADR 004: Einführung des FrameContext (Seiden-Muster) im Labor
 
 **Datum:** 22.11.2026
-**Status:** Akzeptiert & Implementiert
+**Status:** ✅ Umgesetzt (Strikte MVC-Trennung: LaborContext friert Frames als FrameContext-Pakete ein, LaborRenderer bleibt zustandslos.)
 **Architektur-Pattern:** Model-View-Controller (MVC) Trennung & Single Source of Truth
 
 ## 1. Kontext & Problem

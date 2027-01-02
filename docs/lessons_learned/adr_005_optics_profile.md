@@ -2,6 +2,8 @@
 
 **Ziel:** Alle optischen und geometrischen Kamera-Parameter (`px_pro_mm`, `linsen_verzerrung`, `r4`, `limit`, `lens_cx`, `lens_cy`, `kaliber_mm`) an einer einzigen Stelle bündeln, statt sie in 6 verschiedenen Modulen einzeln aus der `config.ini` auszulesen, lokal zu cachen und als 8–10 Einzelparameter durch Funktionsaufrufe zu schleifen.
 
+**Status:** ✅ Umgesetzt
+
 **Leitprinzip (ELA):**
 * **Einfach:** Ein einziges Datenpaket (`OpticsProfile`) statt verstreuter Dictionaries (`lens_cache`, `cam_settings`, lokale Variablen).
 * **Lesbar:** Methodenaufrufe wie `undistort_point_mm(x, y, optics)` statt langer Parameterketten.
