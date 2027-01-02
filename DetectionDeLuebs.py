@@ -4,6 +4,16 @@ import time
 from datetime import datetime
 import math
 from HelperDeLuebs import Helfer, OpticsProfile
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+@dataclass
+class FrameResult:
+    """Einheitliches Pro-Frame-Ergebnis von TargetDetector.detect_new_shot()."""
+    shot_found: bool = False
+    shift: Tuple[int, int] = (0, 0)
+    diff_new: Optional[np.ndarray] = None
+    abrisskante: Optional[np.ndarray] = None
 
 class TargetDetector:
     """
@@ -34,7 +44,7 @@ class TargetDetector:
         # Speichert den zuletzt angewendeten Verschiebungsvektor (dx, dy) je Seite
         self.last_shift = {'left': (0, 0), 'right': (0, 0)}
         self.last_shift_subpixel = {'left': (0.0, 0.0), 'right': (0.0, 0.0)}
-        self.last_abrisskante = {'left': None, 'right': None}
+        #self.last_abrisskante = {'left': None, 'right': None}
         # Speichert das allererste Bild, das erstmalig Treffer enthielt (0,0 Referenz)
         self.first_hit_frame = {'left': None, 'right': None}
         # --------------------------------------------------
@@ -1054,14 +1064,14 @@ class TargetDetector:
             self.last_shift['left'] = (0, 0)
             self.last_shift_subpixel['left'] = (0.0, 0.0)
             self.first_hit_frame['left'] = None
-            self.last_abrisskante[side] = None
+            #self.last_abrisskante[side] = None
         else: 
             self.ref_right = bgr_blur
             # --- AUSSCHLIESSLICH FÜR VERSCHIEBUNGSKORREKTUR ---
             self.last_shift['right'] = (0, 0)
             self.last_shift_subpixel['right'] = (0.0, 0.0)
             self.first_hit_frame['right'] = None
-            self.last_abrisskante[side] = None
+            #self.last_abrisskante[side] = None
         self.save_debug_image(f"referenz_{side}", frame)
         feedback = None
         #if self.ringwertung_aktiv:
@@ -1224,58 +1234,46 @@ class TargetDetector:
             'unfiltered_change_percent': unfiltered_change_percent,
         }
 
-    def detect_new_shot(self, frame, side, _prepared=None):
+    def detect_new_shot(self, frame, side, _prepared=None, detail_export=None) -> FrameResult:
         r"""
         Analysiert einen Frame auf neue Treffer, aktualisiert StateManager & Maske
-        und speichert die nötigen Replay-Bilder für Labor / Match-ZIP.
+        und liefert alle Pro-Frame-Daten gebündelt als FrameResult zurück.
 
-        1. RÜCKGABEWERT (immer identisch – auch bei detail_export_aktiv = yes):
-          - Return: bool -> True bei mind. einem bestätigten neuen Treffer, sonst False.
+        1. RÜCKGABEWERT (Pro-Frame-Output -> FrameResult):
+          - shot_found  : bool -> True bei mind. einem bestätigten neuen Treffer.
+          - shift       : (dx, dy) -> angewendete Verschiebungskorrektur dieses Frames.
+          - diff_new    : Binärmaske (thresh_new) dieses Frames oder None.
+          - abrisskante : Veroderte Sieger-Abrisskanten dieses Frames oder None.
+          -> LaborContext friert diese Werte direkt im FrameContext-Cache ein (0 ms TimeTravel,
+             kein Umweg über Detector-Attribute oder DummyDateiManager).
 
         2. PRO-SCHUSS-OUTPUT -> StateManager (self.sm.add_shot(..., cv_data=sd)):
-          - Alle trefferspezifischen Daten wandern über add_shot() in self.sm.shots
-            (wichtig, da ein Frame theoretisch mehrere Treffer enthalten kann):
+          - Trefferspezifische Daten (ein Frame kann mehrere Treffer enthalten):
               * Normalfall: pos, score, cv_score, winner_method, mec_radius, cal_radius,
                 shift_x/y, base_pos, end_pos, ist_rgb.
               * Aktualisierte Gesamtmaske: state.cumulative_mask.
-          - ZUSÄTZLICH BEI 'detail_export_aktiv = yes' (Labor-Röntgenblick):
-              * calculate_hole_score(..., export_details=True) gibt intern ein Detail-Dict
-                zurück; detect_new_shot() hängt es als 'score_export_details' an cv_data
-                des jeweiligen Schusses an (kein geänderter Return-Wert dieser Funktion!).
-              * Inhalt: 4x4-Supersampling-Pixel (subpixels_new, subpixels_raw) + ROI-Daten
-                (Region of Interest = Koordinaten/Größe des ausgeschnittenen Bildausschnitts
-                rund um den Treffer: offset_x/y, local_cx/cy, scale, radius).
-              * 'all_candidates': Alle Battle-Royale-Kandidaten (inkl. verworfener '❌'
-                und geretteter Sichel-Duell-Verlierer '👻' für die Pfeiltasten-Ansicht).
+          - ZUSÄTZLICH BEI 'detail_export=True' (bzw. Config 'detail_export_aktiv = yes'):
+              * Hängt jedem bestätigten Treffer 'score_export_details' an:
+                4x4-Supersampling-Pixel (subpixels_new, subpixels_raw) + ROI-Daten
+                (Region of Interest = Ausschnitt um den Treffer: offset_x/y, local_cx/cy,
+                scale, radius) sowie 'all_candidates' (inkl. '❌' und Sichel-Verlierer '👻').
 
-        3. PRO-FRAME-OUTPUT -> Detector-RAM (direkter Attribut-Zugriff ohne Umweg):
-          - Flüchtige Frame-Ergebnisse liegen als einfache Attribute ("Notizzettel") direkt
-            auf dieser TargetDetector-Instanz – ohne eigene Hilfsklasse und ohne Festplatte:
-              * self.last_shift[side] / self.last_shift_subpixel[side]
-              * self.last_abrisskante[side] (Sieger-Abrisskante als Maske oder None)
-              * self.first_hit_frame[side]  (0,0-Referenz beim ersten echten Treffer)
-          - Zusammenspiel mit Labor-TimeTravel (LaborContext.process_frames):
-              * Direkt nach detect_new_shot() liest das Labor diese Attribute vom detector-
-                Objekt ab und friert sie pro Frame im FrameContext-Cache ein.
-              * Beim Zurückspringen bleiben sie daher mit 0 ms sofort verfügbar (nur bei
-                'detail_export_aktiv = yes' wird das Zielbild wegen der Subpixel-RAM-Diät
-                bewusst frisch berechnet).
-
-        4. GESPEICHERTE BILDER (.\debug_bilder -> landen im Match-ZIP):
+        3. GESPEICHERTE BILDER (.\debug_bilder -> landen im Match-ZIP):
           - Laufend überschriebene Status-Bilder (bei Treffer oder Masken-Update):
               * diff_gesamt_{side}, diff_letzter_treffer_{side}, letzte_aufnahme_{side}
           - Chronologische Einzelbilder (Basis für das Labor-Replay):
               * Treffer:            Schuss_{nr}_{side}_{ts}_{orig|diff|diff_gesamt}
               * Masken-Update/Geist (oder change_percent > 0.005 %):
                                     Schuss_{nr}_{side}_{ts}_Geist_{orig|diff|diff_gesamt}
-          - Hinweis: Abrisskanten werden NICHT mehr als PNG gespeichert (nur noch RAM).
+          - Hinweis: Abrisskanten werden NICHT mehr als PNG gespeichert (nur noch in FrameResult).
         """
         current_caliber_radius = self.get_caliber_radius(side)
         state = self.sm.state_left if side == 'left' else self.sm.state_right
+        use_detail_export = self.detail_export_aktiv if detail_export is None else bool(detail_export)
 
         prepared = _prepared if _prepared is not None else self._prepare_diff_and_check_sanity(frame, side, state)
         if prepared is None:
-            return False
+            return FrameResult()
 
         current_normalized = prepared['current_normalized']
         applied_shift = prepared['applied_shift']
@@ -1775,11 +1773,8 @@ class TargetDetector:
                     continue
 
                 # =========================================================================
-                # 🔬 QUICK & DIRTY: RÖNTGENBLICK FÜR DEN FINALAUSGEWÄHLTEN KANDIDATEN
-                # =========================================================================
-                if self.detail_export_aktiv:
+                if use_detail_export:
                     _, _, _, export_details = self.calculate_hole_score(cx, cy, current_caliber_radius, thresh_new, thresh_raw, export_details=True)
-                    
                     # ---> DEINE IDEE: Wir quetschen die Metadaten der Verlierer schlank mit rein! <---
                     if self.erkennungs_methode == 'C' and 'kandidaten' in locals():
                         export_details['all_candidates'] = [
@@ -1846,7 +1841,7 @@ class TargetDetector:
                             # =========================================================================
                             # ---> NEU: VAR-SMUGGLER (Verlierer-Kandidaten ins Labor retten!) <---
                             # =========================================================================
-                            if self.detail_export_aktiv and export_details and existing_shot.get('score_export_details'):
+                            if use_detail_export and export_details and existing_shot.get('score_export_details'):
                                 if final_shot_score > existing_shot['score']:
                                     # Das ALTE Fragment verliert -> Rette seine Kandidaten ins neue Fragment
                                     loser_cands = existing_shot['score_export_details'].get('all_candidates', [])
@@ -2054,7 +2049,7 @@ class TargetDetector:
                         frame_abrisskanten = sd['outer_edge'].copy()
                     else:
                         frame_abrisskanten = cv2.bitwise_or(frame_abrisskanten, sd['outer_edge'])
-            self.last_abrisskante[side] = frame_abrisskanten
+            #self.last_abrisskante[side] = frame_abrisskanten
 
             # ---> NEU: Das normalisierte Bild für Paint-Analysen speichern! <--- AUSKOMMENTIERT ABER BITTE NICHT LÖSCHEN!
             #self.save_debug_image(f"letzte_aufnahme_normalized_{side}", current_normalized)
@@ -2076,7 +2071,13 @@ class TargetDetector:
                 self.save_debug_image(f"Schuss_{shot_idx:02d}_{side}_{ts}_Geist_orig", frame)
                 self.save_debug_image(f"Schuss_{shot_idx:02d}_{side}_{ts}_Geist_diff_gesamt", state.cumulative_mask)
 
-            return True if new_shots_found_this_frame else False
+            #return True if new_shots_found_this_frame else False
+            return FrameResult(
+             shot_found=bool(new_shots_found_this_frame),
+             shift=applied_shift,
+             diff_new=thresh_new,
+             abrisskante=frame_abrisskanten,
+            )
             
         else:
             if self.ausloeser_durch_erschuetterung:
@@ -2091,8 +2092,18 @@ class TargetDetector:
                 self.save_debug_image(f"Schuss_{shot_idx:02d}_{side}_{ts}_Geist_diff", thresh_new)
                 self.save_debug_image(f"Schuss_{shot_idx:02d}_{side}_{ts}_Geist_orig", frame)
                 self.save_debug_image(f"Schuss_{shot_idx:02d}_{side}_{ts}_Geist_diff_gesamt", state.cumulative_mask)
-            return False
-
+            #return False
+            return FrameResult(
+              shot_found=False,
+              shift=applied_shift,
+              diff_new=thresh_new if change_percent > 0 else None,
+              abrisskante=None,
+            )
+    #def detect_new_shot(self, frame, side, _prepared=None):
+    # """Abwärtskompatibler bool-Wrapper für Live-System & Tests (Details siehe analyze_frame)."""
+    # return self.analyze_frame(frame, side, _prepared=_prepared).shot_found
+     
+     
     def check_background_and_evaluate(self, frame, state):
         """Prüft Signalverlust, Hintergrundwand und Sanity-Check. Rückgabe: (shot_found, frame_valid)."""
         signal_lost, contrast = state.is_signal_lost(frame)
@@ -2120,5 +2131,5 @@ class TargetDetector:
         if prepared is None:
             return False, False
 
-        shot_found = self.detect_new_shot(frame, state.side, _prepared=prepared)
+        shot_found = self.detect_new_shot(frame, state.side, _prepared=prepared).shot_found
         return shot_found, True

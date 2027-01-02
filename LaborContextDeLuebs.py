@@ -73,6 +73,8 @@ class FrameContext:
     #r_limit_mm: float = 25.0
     #kaliber_mm: float = 4.5
     
+    
+    
     optics: OpticsProfile = field(default_factory=OpticsProfile)
     
     # ---> NEU: Der Nullpunkt für diesen Frame <---
@@ -344,18 +346,11 @@ class LaborContext:
             img = get_img_func(fname)
             ref_img = ref_imgs[f_side]
 
-            d_dm.debug_images.pop(f"diff_letzter_treffer_{f_side}", None)
-            d_dm.debug_images.pop(f"diff_letzte_verworfene_auswertung_{f_side}", None)
-            #d_dm.debug_images.pop(f"letzte_abrisskante_{f_side}", None)
-
             # =========================================================================
             # ---> DER ZEITMASCHINEN-FIX (DAS MASKEN-PARADOXON) <---
             # Die 'history_mask' (das Bild VOR dem neuen Schuss) muss ZWINGEND hier oben
-            # kopiert werden, BEVOR detect_new_shot() aufgerufen wird! 
-            # Macht man das danach, ist das neue Loch schon in der Maske, und der Renderer 
-            # würde den gerade gemachten Schuss in Ansicht 4 aus Versehen wegradieren.
+            # kopiert werden, BEVOR detect_new_shot() aufgerufen wird!
             # =========================================================================
-
             history_mask = (
                 temp_state.cumulative_mask.copy()
                 if temp_state.cumulative_mask is not None
@@ -367,21 +362,22 @@ class LaborContext:
                 tag = f"[GEKOPPELT] ({f_side.upper()} #{f_num})" if coupled else f"({f_num})"
                 app.print_log(None, f"███  START DER LIVE-ANALYSE FÜR BILD-AUFNAHME {tag}  ███")
                 app.print_log(None, "▼" * 70)
-                detector.detail_export_aktiv = detail_export
             else:
                 prefix = f"[GEKOPPELT] {f_side.upper()} #{f_num} ({os.path.basename(fname)})" if coupled else f"BILD #{f_num}"
                 app.print_log(None, f"\n--- {prefix} ".ljust(65, "-"))
-                detector.detail_export_aktiv = False
 
             shots_before = len(d_sm.shots)
-            detector.detect_new_shot(img, f_side)
+            frame_res = detector.detect_new_shot(
+                img, f_side, detail_export=(detail_export if is_target else False)
+            )
             shots_after = len(d_sm.shots)
 
             for j in range(shots_before, shots_after):
                 d_sm.shots[j]['labor_frame_num'] = f_num
                 d_sm.shots[j]['labor_global_idx'] = i
 
-            dx, dy = detector.last_shift.get(f_side, (0, 0))
+            #dx, dy = detector.last_shift.get(f_side, (0, 0))
+            dx, dy = frame_res.shift
             live_img = detector._shift_image_exact(img, dx, dy) if (dx != 0 or dy != 0) else img.copy()
             clean_live_img = live_img.copy()
 
@@ -433,7 +429,8 @@ class LaborContext:
                 live_img=live_img,
                 clean_live_img=clean_live_img,
                 history_mask=self._safe_copy(history_mask),
-                diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{f_side}")),
+                #diff_image=self._safe_copy(d_dm.debug_images.get(f"diff_letzter_treffer_{f_side}")),
+                diff_image=self._safe_copy(frame_res.diff_new),
                 diff_gesamt_image=self._safe_copy(temp_state.cumulative_mask),
                 masks_snapshot=masks_snap,
                 #px_x=lc.get('px_x', 5.0),
@@ -449,7 +446,8 @@ class LaborContext:
                 
                 nullpunkt=d_sm.nullpunkts.get(f_side),
                 #abrisskante=self._safe_copy(d_dm.debug_images.get(f"letzte_abrisskante_{f_side}")),
-                abrisskante=self._safe_copy(detector.last_abrisskante.get(f_side)),
+                #abrisskante=self._safe_copy(detector.last_abrisskante.get(f_side)),
+                abrisskante=self._safe_copy(frame_res.abrisskante),
                 raw_diff=self._safe_copy(raw_diff),
                 thresh_raw=self._safe_copy(thresh_raw),
                 color_dist=self._safe_copy(color_dist),
